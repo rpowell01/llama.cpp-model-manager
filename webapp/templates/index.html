@@ -276,6 +276,7 @@
         <div style="display: flex; gap: 0.5rem; padding: 0.5rem 1rem; border-bottom: 1px solid var(--surface2); flex-shrink: 0; background: var(--surface);">
           <button type="button" class="global-config-tab active" data-tab="metrics-export" style="padding: 0.5rem 1rem; border: none; background: var(--blue); color: #fff; border-radius: 4px 4px 0 0; cursor: pointer; font-weight: 600;">📊 Metrics Export</button>
           <button type="button" class="global-config-tab" data-tab="platform-backend" style="padding: 0.5rem 1rem; border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 4px 4px 0 0; cursor: pointer; font-weight: 600;">⚙️ Platform/Backend</button>
+          <button type="button" class="global-config-tab" data-tab="mnemonic-default" style="padding: 0.5rem 1rem; border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 4px 4px 0 0; cursor: pointer; font-weight: 600;">📋 Mnemonic Config Override</button>
         </div>
 
         <!-- Metrics Export Tab Content -->
@@ -376,6 +377,20 @@
               <button type="button" id="mnemonic-proxy-check-btn" style="padding: 0.5rem 1rem; border: 1px solid var(--border); background: var(--bg-primary); color: var(--fg-primary); border-radius: 4px; cursor: pointer;">Check Version</button>
               <span id="mnemonic-proxy-update-tag" style="color: var(--text2); font-size: 0.8rem;"></span>
             </div>
+          </div>
+        </div>
+
+        <!-- Mnemonic Default Config Override Tab -->
+        <div id="global-config-mnemonic-default" class="global-config-tab-content" style="display: none; padding: 1.5rem; overflow-y: auto; flex: 1; min-height: 0;">
+          <p style="margin-bottom: 1rem; color: var(--text2); font-size: 0.875rem;">
+            View and modify the default mnemonic proxy configuration overrides. Changes are saved to 
+            <code>webapp/data/mnemonic_default_config_override.json</code>.
+          </p>
+          <div id="mnemonic-default-config-status" style="margin-bottom: 0.75rem; font-size: 0.85rem; min-height: 1.2rem;"></div>
+          <textarea id="mnemonic-default-config-editor" style="width: 100%; height: 400px; padding: 0.75rem; border: 1px solid var(--surface2); border-radius: 6px; background: var(--surface); color: var(--text); font-family: 'Courier New', monospace; font-size: 0.85rem; resize: vertical;" placeholder="Loading configuration..."></textarea>
+          <div style="display: flex; gap: 0.5rem; justify-content: flex-end; margin-top: 1rem;">
+            <button type="button" id="mnemonic-default-config-refresh" style="padding: 0.5rem 1rem; border: 1px solid var(--border); background: var(--bg-primary); color: var(--fg-primary); border-radius: 4px; cursor: pointer;">Refresh</button>
+            <button type="button" id="mnemonic-default-config-save" style="padding: 0.5rem 1rem; background: var(--blue); color: #fff; border: none; border-radius: 4px; cursor: pointer;">Save changes</button>
           </div>
         </div>
       </div>
@@ -1073,6 +1088,84 @@ function populateExportConfig(config) {
   setTimeout(() => setExportConfigStatus(''), 2000);
 }
 
+// Mnemonic Default Config Override Tab Functions
+const mnemonicDefaultConfigEditor = document.getElementById('mnemonic-default-config-editor');
+const mnemonicDefaultConfigStatus = document.getElementById('mnemonic-default-config-status');
+const mnemonicDefaultConfigRefresh = document.getElementById('mnemonic-default-config-refresh');
+const mnemonicDefaultConfigSave = document.getElementById('mnemonic-default-config-save');
+
+function setMnemonicDefaultConfigStatus(message, type = 'info') {
+  if (!mnemonicDefaultConfigStatus) return;
+  mnemonicDefaultConfigStatus.textContent = message;
+  mnemonicDefaultConfigStatus.style.color = type === 'error' ? 'var(--red)' : type === 'success' ? 'var(--green)' : 'var(--text2)';
+}
+
+async function fetchMnemonicDefaultConfig() {
+  const resp = await fetch('/api/mnemonic-default-config-override', { method: 'GET' });
+  if (!resp.ok) throw new Error(`Mnemonic default config request failed (${resp.status})`);
+  const data = await resp.json();
+  if (data.error) throw new Error(data.error);
+  return data;
+}
+
+function populateMnemonicDefaultConfig(config) {
+  if (!mnemonicDefaultConfigEditor) return;
+  // Format JSON with pretty printing
+  mnemonicDefaultConfigEditor.value = JSON.stringify(config, null, 2);
+  setMnemonicDefaultConfigStatus('Loaded mnemonic default configuration.', 'success');
+  setTimeout(() => setMnemonicDefaultConfigStatus(''), 2000);
+}
+
+async function saveMnemonicDefaultConfig() {
+  if (!mnemonicDefaultConfigEditor) return;
+  try {
+    let config;
+    try {
+      config = JSON.parse(mnemonicDefaultConfigEditor.value);
+    } catch (parseError) {
+      // Provide user-friendly JSON parse error message
+      const msg = parseError.message;
+      let friendlyMsg = 'Invalid JSON format';
+      if (msg.includes('Unexpected token')) {
+        const match = msg.match(/position (\d+)/);
+        if (match) {
+          friendlyMsg += ` at character ${match[1]}`;
+        }
+      } else if (msg.includes('Unexpected end of JSON')) {
+        friendlyMsg = 'Incomplete JSON - check for missing brackets or quotes';
+      }
+      throw new Error(friendlyMsg);
+    }
+    const resp = await fetch('/api/mnemonic-default-config-override', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(config),
+    });
+    if (!resp.ok) {
+      const errorData = await resp.json().catch(() => ({}));
+      throw new Error(errorData.error || `Save failed (${resp.status})`);
+    }
+    setMnemonicDefaultConfigStatus('Mnemonic default configuration saved.', 'success');
+    setTimeout(() => setMnemonicDefaultConfigStatus(''), 2000);
+  } catch (e) {
+    setMnemonicDefaultConfigStatus('Save failed: ' + e.message, 'error');
+  }
+}
+
+// Event listeners for mnemonic default config tab
+if (mnemonicDefaultConfigRefresh) {
+  mnemonicDefaultConfigRefresh.addEventListener('click', () => {
+    setMnemonicDefaultConfigStatus('Loading…');
+    fetchMnemonicDefaultConfig().then(populateMnemonicDefaultConfig).catch(e => {
+      setMnemonicDefaultConfigStatus('Failed to load: ' + e.message, 'error');
+    });
+  });
+}
+
+if (mnemonicDefaultConfigSave) {
+  mnemonicDefaultConfigSave.addEventListener('click', saveMnemonicDefaultConfig);
+}
+
 async function openGlobalConfigModal(initialTab = 'metrics-export') {
   if (!globalConfigModal) return;
   // Open the modal FIRST so it displays immediately, then load config asynchronously.
@@ -1101,6 +1194,14 @@ async function openGlobalConfigModal(initialTab = 'metrics-export') {
       await populateCurrentVersions(await fetchCurrentVersions());
     } catch (e) {
       console.warn('platform-backend: could not fetch current versions:', e);
+    }
+  } else if (initialTab === 'mnemonic-default') {
+    try {
+      setMnemonicDefaultConfigStatus('Loading…');
+      const config = await fetchMnemonicDefaultConfig();
+      populateMnemonicDefaultConfig(config);
+    } catch (e) {
+      setMnemonicDefaultConfigStatus('Failed to load: ' + e.message, 'error');
     }
   }
 }
@@ -1159,6 +1260,15 @@ document.querySelectorAll('.global-config-tab').forEach(btn => {
         });
       } catch (e) {
         console.warn('platform-backend: could not fetch current versions:', e);
+      }
+    } else if (tab === 'mnemonic-default') {
+      try {
+        setMnemonicDefaultConfigStatus('Loading…');
+        fetchMnemonicDefaultConfig().then(populateMnemonicDefaultConfig).catch(e => {
+          setMnemonicDefaultConfigStatus('Failed to load: ' + e.message, 'error');
+        });
+      } catch (e) {
+        setMnemonicDefaultConfigStatus('Failed to load: ' + e.message, 'error');
       }
     }
     showGlobalConfigTab(tab);

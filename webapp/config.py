@@ -7,6 +7,7 @@ This module centralizes all constants, paths, and platform-specific logic.
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import platform
@@ -107,6 +108,24 @@ def load_mnemonic_default_config_override() -> dict[str, Any]:
                     MNEMONIC_DEFAULT_CONFIG_OVERRIDE_FILE, e)
     
     return fallback
+
+
+def save_mnemonic_default_config_override(config: dict[str, Any]) -> None:
+    """Save the mnemonic proxy config override to the JSON file.
+    
+    Args:
+        config: Dictionary with config override values to save.
+    """
+    try:
+        with open(MNEMONIC_DEFAULT_CONFIG_OVERRIDE_FILE, 'w') as f:
+            json.dump(config, f, indent=2)
+        # Update module-level variable to reflect changes immediately
+        global MNEMONIC_DEFAULT_CONFIG_OVERRIDE
+        MNEMONIC_DEFAULT_CONFIG_OVERRIDE = load_mnemonic_default_config_override()
+    except Exception as e:
+        log.error("Failed to save mnemonic default config override to %s: %s",
+                  MNEMONIC_DEFAULT_CONFIG_OVERRIDE_FILE, e)
+        raise
 
 # Load the default config override at module import time
 MNEMONIC_DEFAULT_CONFIG_OVERRIDE = load_mnemonic_default_config_override()

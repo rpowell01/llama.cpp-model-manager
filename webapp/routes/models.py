@@ -817,6 +817,36 @@ def api_get_mnemonic_default_config_override():
     return jsonify(load_mnemonic_default_config_override())
 
 
+@models_bp.route("/api/mnemonic-default-config-override", methods=["POST"])
+def api_save_mnemonic_default_config_override():
+    """Save the mnemonic proxy config override to the JSON file."""
+    from webapp.config import save_mnemonic_default_config_override
+    data = request.get_json()
+    if not isinstance(data, dict):
+        return jsonify({"error": "Invalid data format"}), 400
+    
+    # Server-side validation: check for known config keys
+    allowed_keys = {
+        "engine", "autosave", "autosave_idle_s", "autosave_keep", "autosave_max_gb",
+        "mask_anchor", "mask_reasoning", "mask_tool_args", "slot_save", "seal_experimental",
+        "notes_max_tokens", "response_floor", "recall_struct", "recall_flex", "recall_multi",
+        "auto_recall", "tools_paging", "tools_paging_native_split", "tools_paging_native_split_build",
+        "engine_tokenize", "mask_trigger", "mask_target", "keep_recent_tokens", "min_batch_tokens",
+        "min_age_turns", "kv_archive", "kv_archive_idle_s", "kv_archive_min_age_s",
+        "kv_archive_level", "kv_archive_threads", "kv_archive_poll_s", "kv_archive_min_bytes",
+        "window_estimate_slack"
+    }
+    invalid_keys = [k for k in data.keys() if k not in allowed_keys]
+    if invalid_keys:
+        return jsonify({"error": f"Invalid config keys: {', '.join(invalid_keys)}"}), 400
+    
+    try:
+        save_mnemonic_default_config_override(data)
+        return jsonify({"status": "saved"})
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
 @models_bp.route("/api/export-config", methods=["GET"])
 def api_get_export_config():
     """Get the current metrics export configuration."""
