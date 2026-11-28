@@ -31,6 +31,48 @@ The Llama.cpp Model Manager is a Flask-based web application that provides:
 
 ---
 
+## Screenshots
+
+Gallery of key screens and dialogs from the web application (captured at http://localhost:5000).
+
+### Dashboard
+
+![Dashboard](screens/dashboard.png)
+
+The main dashboard lists all configured models as tiles, showing status (running/stopped), memory size, per-model CPU/GPU/RAM usage, and quick actions. A live **Console Log** streams SSE output from running servers at the bottom. The toolbar provides Refresh, Shutdown, Global Configuration, Performance, Archive Browser, Add Model, and Hugging Face controls.
+
+### Add New Model Dialog
+
+![Add New Model](screens/add-model-dialog.png)
+
+The "Add New Model" dialog collects model name, source repo/filename, expected size, port (auto-assigned), and GPU layer split for each platform/backend combination. Each tile also exposes Re-download and Start actions.
+
+### Global Configuration — Metrics Export
+
+![Global Configuration: Metrics Export](screens/global-config-dialog.png)
+
+Configure automatic periodic metrics export per model, including interval, whether to skip the first token, and the CSV output directory.
+
+### Global Configuration — Platform/Backend
+
+![Global Configuration: Platform/Backend](screens/global-config-platform.png)
+
+Set llama-server binary paths for every platform/backend combination (Windows/Linux × Vulkan/SYCL/OpenVINO), plus a "Check Version" tool that downloads the latest llama.cpp builds and updates mnemonic-proxy from PyPI/GitHub.
+
+### Performance Dialog
+
+![Performance](screens/performance-dialog.png)
+
+Select a running model to view its performance graph and per-metric charts (latency, throughput, acceptance rate, etc.), with an option to export the data as CSV.
+
+### Archive Browser
+
+![Archive Browser](screens/archive-browser-dialog.png)
+
+The semantic conversation archive browser lets you search past conversations by query, view matched snippets ranked by relevance, and restore context into a new chat session via mnemonic-proxy.
+
+---
+
 ## Key Features
 
 | Feature | Description |
