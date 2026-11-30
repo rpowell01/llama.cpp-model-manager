@@ -839,7 +839,7 @@ function updateMetricsChart(metricsData) {
         // Create two separate charts (small multiples)
         
         // Chart 1: Time-based metrics (ms/token)
-        const metricsChartTime = new Chart(ctxTime, {
+        metricsChartTime = new Chart(ctxTime, {
           type: 'line',
           data: {
             labels: labels,
@@ -930,7 +930,7 @@ function updateMetricsChart(metricsData) {
         });
 
         // Chart 2: Rate-based metrics (tokens/s, %)
-        const metricsChartRate = new Chart(ctxRate, {
+        metricsChartRate = new Chart(ctxRate, {
           type: 'line',
           data: {
             labels: labels,
