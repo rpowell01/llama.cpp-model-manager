@@ -607,6 +607,8 @@ const modelSelect = document.getElementById('model-select') || {};
 const timeRangeSelect = document.getElementById('time-range-select') || {};
 
 let metricsChart = null;
+let metricsChartTime = null;
+let metricsChartRate = null;
 
 // Historical metrics for the time-series chart (accumulated across fetches)
 const MAX_METRIC_POINTS = 10000;
