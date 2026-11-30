@@ -11,6 +11,26 @@
   <meta http-equiv="Expires" content="0">
   <meta name="cache-version" content="{{ cache_version }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/main.css') }}?v=20261118a">
+  <style>
+    /* Performance modal chart styles */
+    #performance-graph-modal .chart-container {
+      position: relative;
+      height: 50%;
+      min-height: 150px;
+    }
+    
+    #performance-graph-modal canvas {
+      width: 100% !important;
+      height: 100% !important;
+    }
+    
+    /* Improve x-axis label readability */
+    #performance-graph-modal .chart-label {
+      font-size: 0.75rem;
+      color: var(--text2);
+      white-space: nowrap;
+    }
+  </style>
   <script src="{{ url_for('static', filename='js/vendor/chart.umd.min.js') }}"></script>
   <script src="{{ url_for('static', filename='js/proxy-agent-config.js') }}"></script>
 </head>
@@ -252,8 +272,15 @@
             <option value="7d">Last 7 Days</option>
           </select>
         </div>
-        <div style="flex: 1; min-height: 0; overflow: hidden;">
-          <canvas id="metrics-canvas" style="width: 100%; max-width: 800px; height: 100%; display: block; margin: 0 auto;"></canvas>
+        <div style="flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; gap: 0.5rem;">
+          <!-- Time-based metrics chart (ms/floken) -->
+          <div style="flex: 1; min-height: 0;">
+            <canvas id="metrics-canvas-time" style="width: 100%; height: 100%; display: block;"></canvas>
+          </div>
+          <!-- Rate-based metrics chart (tokens/s, %) -->
+          <div style="flex: 1; min-height: 0;">
+            <canvas id="metrics-canvas-rate" style="width: 100%; height: 100%; display: block;"></canvas>
+          </div>
         </div>
         <div id="metrics-info" style="margin-top: 0.5rem; padding: 0.75rem; background: var(--surface2); border-radius: 4px; font-size: 0.8rem; color: var(--text2); display: none; flex-shrink: 0;">
           <p>No metrics data available for this model.</p>
@@ -573,7 +600,9 @@
 <script>
 // Performance Graph Modal - Chart Logic Only
 // Modal display is handled by ModalManager (ui-controls.js)
-const performanceChart = document.getElementById('metrics-canvas') || {};
+// Canvas elements for the two charts
+const performanceChartTime = document.getElementById('metrics-canvas-time');
+const performanceChartRate = document.getElementById('metrics-canvas-rate');
 const modelSelect = document.getElementById('model-select') || {};
 const timeRangeSelect = document.getElementById('time-range-select') || {};
 
@@ -779,19 +808,19 @@ async function loadMetricsFromCSV(modelName) {
 // Update the metrics chart with new data
 function updateMetricsChart(metricsData) {
   // Set canvas size to match its container (CSS pixels -> device pixels)
-  const canvas = performanceChart;
-  const rect = canvas.getBoundingClientRect();
-  const dpr = window.devicePixelRatio || 1;
-  canvas.width = rect.width * dpr;
-  canvas.height = rect.height * dpr;
-  
-  const ctx = canvas.getContext('2d');
-  ctx.scale(dpr, dpr);
-  
-  // Destroy existing chart if it exists
-  if (metricsChart) {
-    metricsChart.destroy();
+  // Destroy existing charts if they exist
+  if (metricsChartTime) {
+    metricsChartTime.destroy();
+    metricsChartTime = null;
   }
+  if (metricsChartRate) {
+    metricsChartRate.destroy();
+    metricsChartRate = null;
+  }
+
+  // Get canvas contexts for both charts
+  const ctxTime = performanceChartTime.getContext('2d');
+  const ctxRate = performanceChartRate.getContext('2d');
   
   // Prepare the data for the chart
   const labels = metricsData.timestamps || [];
@@ -807,216 +836,218 @@ function updateMetricsChart(metricsData) {
   const chartTextColor = rootStyles.getPropertyValue('--chart-text').trim() || '#e0e0e0';
   const chartGridColor = rootStyles.getPropertyValue('--chart-grid').trim() || '#4a5a8a';
 
-        // Create the chart
-        metricsChart = new Chart(ctx, {
+        // Create two separate charts (small multiples)
+        
+        // Chart 1: Time-based metrics (ms/token)
+        const metricsChartTime = new Chart(ctxTime, {
           type: 'line',
           data: {
             labels: labels,
             datasets: [
-               {
-                 label: 'Avg Prompt Eval Time (ms/token)',
-                 data: promptEvalTimes,
-                 borderColor: 'rgb(255, 99, 132)', // Red
-                 backgroundColor: 'rgba(255, 99, 132, 0.1)',
-                 yAxisID: 'y1',
-                 tension: 0.1,
-                 borderDash: [5, 5],
-                 pointRadius: 0,
-                 pointHoverRadius: 5,
-                 pointHitRadius: 10
-               },
-               {
-                 label: 'Avg Prompt Eval Rate (tokens/s)',
-                 data: promptEvalRates,
-                 borderColor: 'rgb(255, 159, 64)', // Orange
-                 backgroundColor: 'rgba(255, 159, 64, 0.1)',
-                 yAxisID: 'y2',
-                 tension: 0.1,
-                 borderDash: [5, 5],
-                 pointRadius: 0,
-                 pointHoverRadius: 5,
-                 pointHitRadius: 10
-               },
-               {
-                 label: 'Avg Gen Eval Time (ms/token)',
-                 data: genEvalTimes,
-                 borderColor: 'rgb(54, 235, 162)', // Green
-                 backgroundColor: 'rgba(54, 235, 162, 0.1)',
-                 yAxisID: 'y1',
-                 tension: 0.1,
-                 borderDash: [5, 5],
-                 pointRadius: 0,
-                 pointHoverRadius: 5,
-                 pointHitRadius: 10
-               },
-               {
-                 label: 'Avg Gen Rate (tokens/s)',
-                 data: genRates,
-                 borderColor: 'rgb(255, 205, 86)', // Yellow
-                 backgroundColor: 'rgba(255, 205, 86, 0.1)',
-                 yAxisID: 'y2',
-                 tension: 0.1,
-                 borderDash: [5, 5],
-                 pointRadius: 0,
-                 pointHoverRadius: 5,
-                 pointHitRadius: 10
-               },
-               {
-                 label: 'Speculative Decoding Acceptance Rate (%)',
-                 data: specAcceptanceRates,
-                 borderColor: 'rgb(75, 192, 192)', // Teal
-                 backgroundColor: 'rgba(75, 192, 192, 0.1)',
-                 yAxisID: 'y2',
-                 tension: 0.1,
-                 borderDash: [5, 5],
-                 pointRadius: 0,
-                 pointHoverRadius: 5,
-                 pointHitRadius: 10
-               },
-               {
-                 label: 'Speculative Decoding Est. Speedup (%)',
-                 data: specSpeedups,
-                 borderColor: 'rgb(153, 102, 255)', // Purple
-                 backgroundColor: 'rgba(153, 102, 255, 0.1)',
-                 yAxisID: 'y2',
-                 tension: 0.1,
-                 borderDash: [5, 5],
-                 pointRadius: 0,
-                 pointHoverRadius: 5,
-                 pointHitRadius: 10
-               }
-          ]
-        },
-        options: {
+              {
+                label: 'Prompt Eval Time (ms/token)',
+                data: promptEvalTimes,
+                borderColor: 'rgb(255, 99, 132)', // Red
+                backgroundColor: 'rgba(255, 99, 132, 0.1)',
+                yAxisID: 'y1',
+                tension: 0.1,
+                borderDash: [5, 5],
+                pointRadius: 0,
+                pointHoverRadius: 5,
+                pointHitRadius: 10
+              },
+              {
+                label: 'Gen Eval Time (ms/token)',
+                data: genEvalTimes,
+                borderColor: 'rgb(54, 235, 162)', // Green
+                backgroundColor: 'rgba(54, 235, 162, 0.1)',
+                yAxisID: 'y1',
+                tension: 0.1,
+                borderDash: [5, 5],
+                pointRadius: 0,
+                pointHoverRadius: 5,
+                pointHitRadius: 10
+              }
+            ]
+          },
+          options: {
             responsive: true,
             maintainAspectRatio: false,
-            layout: {
-              padding: {
-                top: 4,
-                bottom: 4,
-                left: 4,
-                right: 4
-              }
-            },
+            layout: { padding: { top: 4, bottom: 4, left: 4, right: 4 } },
             onClick: (e, elements) => {
-              // If no elements clicked (e.g., clicked on background), reset all point radii
               if (!elements.length) {
-                // Reset all datasets to no visible points
-                metricsChart.data.datasets.forEach(dataset => {
-                  dataset.pointRadius = 0;
-                });
-                metricsChart.update();
+                metricsChartTime.data.datasets.forEach(d => d.pointRadius = 0);
+                metricsChartTime.update();
                 return;
               }
-              
-              // Find which dataset was clicked
               const datasetIndex = elements[0].datasetIndex;
-              const clickedDataset = metricsChart.data.datasets[datasetIndex];
-              
+              const clickedDataset = metricsChartTime.data.datasets[datasetIndex];
               if (clickedDataset) {
-                // Check if this is a different dataset than the one we're highlighting
-                const currentlyHighlighted = metricsChart.data.datasets.find(d => d.pointRadius === 5);
-                
+                const currentlyHighlighted = metricsChartTime.data.datasets.find(d => d.pointRadius === 5);
                 if (currentlyHighlighted !== clickedDataset) {
-                  // Update the point radius for the clicked dataset
                   clickedDataset.pointRadius = 5;
-                  
-                  // Reset previously highlighted dataset
-                  if (currentlyHighlighted) {
-                    currentlyHighlighted.pointRadius = 0;
-                  }
-                  
-                  // Update the chart
-                  metricsChart.update();
-                  
-                  // Optionally, log which line was clicked
-                  console.log('Line clicked:', clickedDataset.label);
+                  if (currentlyHighlighted) currentlyHighlighted.pointRadius = 0;
+                  metricsChartTime.update();
                 }
               }
             },
-            elements: {
-              point: {
-                hitRadius: 10
-              }
-            },
+            elements: { point: { hitRadius: 10 } },
             plugins: {
-                title: {
-                  display: false
-                },
-                legend: {
-                  position: 'top',
-                  labels: {
-                    color: chartTextColor,
-                    padding: 8,
-                    font: { size: 12, weight: '500' },
-                    usePointStyle: true,
-                    pointStyleWidth: 8
-                  }
-                },
-                tooltip: {
-                  enabled: true,
-                  mode: 'index',
-                  intersect: false
-                }
+              title: { display: false },
+              legend: {
+                position: 'top',
+                labels: { color: chartTextColor, padding: 6, font: { size: 11 }, usePointStyle: true, pointStyleWidth: 8 }
               },
-              scales: {
-                y1: {
-                  type: 'linear',
-                  display: true,
-                  position: 'left',
-                  title: {
-                    display: true,
-                    text: 'Time (ms/token)',
-                    color: chartTextColor,
-                    padding: { top: 4, bottom: 4 },
-                    font: { size: 11, weight: '500' }
-                  },
-                  ticks: {
-                    color: chartTextColor,
-                    padding: 4,
-                    font: { size: 11 },
-                    maxTicksLimit: 6
-                  },
-                  grid: {
-                    color: chartGridColor
+              tooltip: { enabled: true, mode: 'index', intersect: false }
+            },
+            scales: {
+              y1: {
+                type: 'linear',
+                display: true,
+                position: 'left',
+                title: { display: true, text: 'Time (ms/token)', color: chartTextColor, font: { size: 10, weight: '500' } },
+                ticks: { color: chartTextColor, font: { size: 10 }, maxTicksLimit: 4 },
+                grid: { color: chartGridColor }
+              },
+              x: {
+                type: 'category',
+                ticks: {
+                  color: chartTextColor,
+                  font: { size: 10 },
+                  maxTicksLimit: 6,
+                  // Format timestamps to show only time (HH:MM:SS)
+                  callback: function(value, index, ticks) {
+                    if (value === undefined || value === null) return '';
+                    const date = new Date(value);
+                    if (isNaN(date.getTime())) return '';
+                    return date.toLocaleTimeString('en-US', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
                   }
                 },
-                y2: {
-                  type: 'linear',
-                  display: true,
-                  position: 'right',
-                  title: {
-                    display: true,
-                    text: 'Rate / % / Speedup',
-                    color: chartTextColor,
-                    padding: { top: 4, bottom: 4 },
-                    font: { size: 11, weight: '500' }
-                  },
-                  ticks: {
-                    color: chartTextColor,
-                    padding: 4,
-                    font: { size: 11 },
-                    maxTicksLimit: 6
-                  },
-                  grid: {
-                    color: chartGridColor,
-                    drawOnChartArea: false,
-                  }
-                },
-                x: {
-                  ticks: {
-                    color: chartTextColor,
-                    padding: 4,
-                    font: { size: 11 },
-                    maxTicksLimit: 8
-                  },
-                  grid: {
-                    color: chartGridColor
-                  }
-                }
+                grid: { color: chartGridColor, drawOnChartArea: false }
               }
+            }
           }
         });
+
+        // Chart 2: Rate-based metrics (tokens/s, %)
+        const metricsChartRate = new Chart(ctxRate, {
+          type: 'line',
+          data: {
+            labels: labels,
+            datasets: [
+              {
+                label: 'Prompt Eval Rate (tok/s)',
+                data: promptEvalRates,
+                borderColor: 'rgb(255, 159, 64)', // Orange
+                backgroundColor: 'rgba(255, 159, 64, 0.1)',
+                yAxisID: 'y2',
+                tension: 0.1,
+                borderDash: [5, 5],
+                pointRadius: 0,
+                pointHoverRadius: 5,
+                pointHitRadius: 10
+              },
+              {
+                label: 'Gen Rate (tok/s)',
+                data: genRates,
+                borderColor: 'rgb(255, 205, 86)', // Yellow
+                backgroundColor: 'rgba(255, 205, 86, 0.1)',
+                yAxisID: 'y2',
+                tension: 0.1,
+                borderDash: [5, 5],
+                pointRadius: 0,
+                pointHoverRadius: 5,
+                pointHitRadius: 10
+              },
+              {
+                label: 'Spec Acceptance (%)',
+                data: specAcceptanceRates,
+                borderColor: 'rgb(75, 192, 192)', // Teal
+                backgroundColor: 'rgba(75, 192, 192, 0.1)',
+                yAxisID: 'y2',
+                tension: 0.1,
+                borderDash: [5, 5],
+                pointRadius: 0,
+                pointHoverRadius: 5,
+                pointHitRadius: 10
+              },
+              {
+                label: 'Spec Speedup (%)',
+                data: specSpeedups,
+                borderColor: 'rgb(153, 102, 255)', // Purple
+                backgroundColor: 'rgba(153, 102, 255, 0.1)',
+                yAxisID: 'y2',
+                tension: 0.1,
+                borderDash: [5, 5],
+                pointRadius: 0,
+                pointHoverRadius: 5,
+                pointHitRadius: 10
+              }
+            ]
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            layout: { padding: { top: 4, bottom: 4, left: 4, right: 4 } },
+            onClick: (e, elements) => {
+              if (!elements.length) {
+                metricsChartRate.data.datasets.forEach(d => d.pointRadius = 0);
+                metricsChartRate.update();
+                return;
+              }
+              const datasetIndex = elements[0].datasetIndex;
+              const clickedDataset = metricsChartRate.data.datasets[datasetIndex];
+              if (clickedDataset) {
+                const currentlyHighlighted = metricsChartRate.data.datasets.find(d => d.pointRadius === 5);
+                if (currentlyHighlighted !== clickedDataset) {
+                  clickedDataset.pointRadius = 5;
+                  if (currentlyHighlighted) currentlyHighlighted.pointRadius = 0;
+                  metricsChartRate.update();
+                }
+              }
+            },
+            elements: { point: { hitRadius: 10 } },
+            plugins: {
+              title: { display: false },
+              legend: {
+                position: 'top',
+                labels: { color: chartTextColor, padding: 6, font: { size: 11 }, usePointStyle: true, pointStyleWidth: 8 }
+              },
+              tooltip: { enabled: true, mode: 'index', intersect: false }
+            },
+            scales: {
+              y2: {
+                type: 'linear',
+                display: true,
+                position: 'right',
+                title: { display: true, text: 'Rate / %', color: chartTextColor, font: { size: 10, weight: '500' } },
+                ticks: { color: chartTextColor, font: { size: 10 }, maxTicksLimit: 4 },
+                grid: { color: chartGridColor }
+              },
+              x: {
+                type: 'category',
+                ticks: {
+                  color: chartTextColor,
+                  font: { size: 10 },
+                  maxTicksLimit: 6,
+                  // Format timestamps to show only time (HH:MM:SS)
+                  callback: function(value, index, ticks) {
+                    if (value === undefined || value === null) return '';
+                    const date = new Date(value);
+                    if (isNaN(date.getTime())) return '';
+                    return date.toLocaleTimeString('en-US', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
+                  }
+                },
+                grid: { color: chartGridColor, drawOnChartArea: false }
+              }
+            }
+          }
+});
+
+        // Store chart references globally
+        metricsChartTime = metricsChartTime;
+        metricsChartRate = metricsChartRate;
+    }
 }
 
 // Initialize the performance graph modal when the page loads
@@ -1027,9 +1058,13 @@ function cleanupPerformanceGraph() {
   // Stop auto-refresh
   stopPerformanceGraphAutoRefresh();
   
-  if (metricsChart) {
-    metricsChart.destroy();
-    metricsChart = null;
+  if (metricsChartTime) {
+    metricsChartTime.destroy();
+    metricsChartTime = null;
+  }
+  if (metricsChartRate) {
+    metricsChartRate.destroy();
+    metricsChartRate = null;
   }
   if (modelSelect) {
     // Remove any dynamically added options (keep only the original static options)
