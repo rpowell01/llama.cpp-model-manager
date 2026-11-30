@@ -4199,7 +4199,7 @@ async function showProxyMetrics(model) {
       const badgeColor = gap < 20 ? 'var(--success)' : gap < 50 ? 'var(--warning)' : 'var(--red)';
       const badgeLabel = gap < 20 ? 'Good' : gap < 50 ? 'Fair' : 'Poor';
       badges.push(`
-        <div style="background: ${badgeColor}20; border: 1px solid ${badgeColor}; border-radius: 6px; padding: 0.5rem 0.75rem; display: flex; flex-direction: column; align-items: center; min-width: 100px;">
+        <div style="background: ${badgeColor}20; border: 1px solid ${badgeColor}; border-radius: 6px; padding: 0.5rem 0.75rem; display: flex; flex-direction: column; align-items: center; min-width: 100px;" title="Percentage of mask tokens that were reused from the KV cache. Lower is better - indicates more unique content being processed.">
           <div style="font-size: 0.65rem; color: var(--text2); text-transform: uppercase;">Mask Reuse Gap</div>
           <div style="font-size: 1.25rem; font-weight: 700; color: ${badgeColor}; font-family: monospace;">${gap.toFixed(1)}%</div>
           <div style="font-size: 0.6rem; color: ${badgeColor}; text-transform: uppercase;">${badgeLabel}</div>
@@ -4209,7 +4209,7 @@ async function showProxyMetrics(model) {
     
     // Guard Pressure
     badges.push(`
-      <div style="background: var(--surface2); border: 1px solid var(--surface3); border-radius: 6px; padding: 0.5rem 0.75rem; display: flex; flex-direction: column; align-items: center; min-width: 100px;">
+      <div style="background: var(--surface2); border: 1px solid var(--surface3); border-radius: 6px; padding: 0.5rem 0.75rem; display: flex; flex-direction: column; align-items: center; min-width: 100px;" title="Number of guard rail checks triggered in the last 50 events. Higher values indicate more frequent policy enforcement actions.">
         <div style="font-size: 0.65rem; color: var(--text2); text-transform: uppercase;">Guard Pressure</div>
         <div style="font-size: 1.25rem; font-weight: 700; color: ${healthSummary.guardPressure > 5 ? 'var(--red)' : healthSummary.guardPressure > 2 ? 'var(--warning)' : 'var(--success)'}; font-family: monospace;">${healthSummary.guardPressure}</div>
         <div style="font-size: 0.6rem; color: var(--text2); text-transform: uppercase;">Events (last 50)</div>
@@ -4219,7 +4219,7 @@ async function showProxyMetrics(model) {
     // Recent Errors
     const errorColor = healthSummary.recentErrors > 0 ? 'var(--red)' : 'var(--success)';
     badges.push(`
-      <div style="background: ${errorColor}20; border: 1px solid ${errorColor}; border-radius: 6px; padding: 0.5rem 0.75rem; display: flex; flex-direction: column; align-items: center; min-width: 100px;">
+      <div style="background: ${errorColor}20; border: 1px solid ${errorColor}; border-radius: 6px; padding: 0.5rem 0.75rem; display: flex; flex-direction: column; align-items: center; min-width: 100px;" title="Number of error events detected in the last 50 journal entries. Zero indicates no errors.">
         <div style="font-size: 0.65rem; color: var(--text2); text-transform: uppercase;">Recent Errors</div>
         <div style="font-size: 1.25rem; font-weight: 700; color: ${errorColor}; font-family: monospace;">${healthSummary.recentErrors}</div>
         <div style="font-size: 0.6rem; color: var(--text2); text-transform: uppercase;">Events (last 50)</div>
@@ -4231,7 +4231,7 @@ async function showProxyMetrics(model) {
       const kv = healthSummary.lastKvArchive;
       const kvColor = kv.success ? 'var(--success)' : 'var(--red)';
       badges.push(`
-        <div style="background: ${kvColor}20; border: 1px solid ${kvColor}; border-radius: 6px; padding: 0.5rem 0.75rem; display: flex; flex-direction: column; align-items: center; min-width: 120px;">
+        <div style="background: ${kvColor}20; border: 1px solid ${kvColor}; border-radius: 6px; padding: 0.5rem 0.75rem; display: flex; flex-direction: column; align-items: center; min-width: 120px;" title="Timestamp and status of the most recent KV cache archive event. Indicates when the model's key-value cache was last persisted to disk.">
           <div style="font-size: 0.65rem; color: var(--text2); text-transform: uppercase;">Last KV Archive</div>
           <div style="font-size: 0.85rem; font-weight: 700; color: ${kvColor};">${kv.success ? '✓ Success' : '✗ Failed'}</div>
           <div style="font-size: 0.6rem; color: var(--text2);">Saved: ${heNum(kv.savings)}B</div>
@@ -4239,7 +4239,7 @@ async function showProxyMetrics(model) {
       `);
     } else {
       badges.push(`
-        <div style="background: var(--surface2); border: 1px dashed var(--surface3); border-radius: 6px; padding: 0.5rem 0.75rem; display: flex; flex-direction: column; align-items: center; min-width: 120px; color: var(--text2);">
+        <div style="background: var(--surface2); border: 1px dashed var(--surface3); border-radius: 6px; padding: 0.5rem 0.75rem; display: flex; flex-direction: column; align-items: center; min-width: 120px; color: var(--text2);" title="Timestamp and status of the most recent KV cache archive event. Indicates when the model's key-value cache was last persisted to disk.">
           <div style="font-size: 0.65rem; text-transform: uppercase;">Last KV Archive</div>
           <div style="font-size: 0.85rem;">N/A</div>
           <div style="font-size: 0.6rem;">No archive events</div>
@@ -4276,7 +4276,7 @@ async function showProxyMetrics(model) {
     }
     
     // Show most recent events first
-    const displayEvents = [...journalEvents].reverse().slice(0, 100);
+    const displayEvents = [...journalEvents].slice(0, 100);
     
     let html = `
       <div style="margin-bottom: 1rem;">
@@ -4291,7 +4291,7 @@ async function showProxyMetrics(model) {
     `;
     
     html += `
-      <div style="max-height: 60vh; overflow: auto; border: 1px solid var(--surface3); border-radius: 8px; background: var(--surface2);">
+      <div style="max-height: 60vh; border: 1px solid var(--surface3); border-radius: 8px; background: var(--surface2);">
         <table style="width: 100%; border-collapse: collapse; font-size: 0.75rem;">
           <thead>
             <tr style="background: var(--surface3); position: sticky; top: 0; z-index: 1;">
