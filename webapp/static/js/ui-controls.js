@@ -3926,6 +3926,8 @@ async function showProxyMetrics(model) {
   let journalEvents = null;
   let healthSummary = null;
   let journalFetchError = null;
+  let scrollTimeout = null;
+  let journalScrollTop = 0;
   
   async function fetchAllData() {
     try {
@@ -4279,7 +4281,7 @@ async function showProxyMetrics(model) {
     const displayEvents = [...journalEvents].slice(0, 100);
     
     let html = `
-      <div style="margin-bottom: 1rem;">
+      <div style="margin-bottom: 1rem; flex-shrink: 0;">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem; flex-wrap: wrap; gap: 0.5rem;">
           <span style="font-size: 0.85rem; color: var(--text2);">Showing ${displayEvents.length} of ${journalEvents.length} events</span>
           <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
@@ -4291,15 +4293,15 @@ async function showProxyMetrics(model) {
     `;
     
     html += `
-      <div style="max-height: 60vh; border: 1px solid var(--surface3); border-radius: 8px; background: var(--surface2);">
+      <div id="journal-events-table" style="flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; border: 1px solid var(--surface3); border-radius: 8px; background: var(--surface2);">
         <table style="width: 100%; border-collapse: collapse; font-size: 0.75rem;">
           <thead>
-            <tr style="background: var(--surface3); position: sticky; top: 0; z-index: 1;">
-              <th style="padding: 0.5rem; text-align: left; border-bottom: 1px solid var(--surface3); white-space: nowrap;">Time</th>
-              <th style="padding: 0.5rem; text-align: left; border-bottom: 1px solid var(--surface3); white-space: nowrap;">Type</th>
-              <th style="padding: 0.5rem; text-align: left; border-bottom: 1px solid var(--surface3);">Conversation</th>
-              <th style="padding: 0.5rem; text-align: left; border-bottom: 1px solid var(--surface3);">Summary</th>
-              <th style="padding: 0.5rem; text-align: left; border-bottom: 1px solid var(--surface3);">Details</th>
+            <tr style="background: var(--surface3);">
+              <th style="padding: 0.5rem; text-align: left; background: var(--surface3); position: sticky; top: 0; z-index: 1; border-bottom: 1px solid var(--surface3); white-space: nowrap;">Time</th>
+              <th style="padding: 0.5rem; text-align: left; background: var(--surface3); position: sticky; top: 0; z-index: 1; border-bottom: 1px solid var(--surface3); white-space: nowrap;">Type</th>
+              <th style="padding: 0.5rem; text-align: left; background: var(--surface3); position: sticky; top: 0; z-index: 1; border-bottom: 1px solid var(--surface3);">Conversation</th>
+              <th style="padding: 0.5rem; text-align: left; background: var(--surface3); position: sticky; top: 0; z-index: 1; border-bottom: 1px solid var(--surface3);">Summary</th>
+              <th style="padding: 0.5rem; text-align: left; background: var(--surface3); position: sticky; top: 0; z-index: 1; border-bottom: 1px solid var(--surface3);">Details</th>
             </tr>
           </thead>
           <tbody>
@@ -4480,13 +4482,20 @@ async function showProxyMetrics(model) {
     
     const contentEl = document.getElementById('proxy-metrics-content');
     if (!contentEl) return;
+
+    // The dialog body never scrolls. Each tab owns its scroll container so the
+    // journal list—not the dialog—keeps the vertical scrollbar.
+    contentEl.style.display = 'flex';
+    contentEl.style.flexDirection = 'column';
+    contentEl.style.minHeight = '0';
+    contentEl.style.overflow = 'hidden';
     
     // Health badges at top (visible across all tabs)
     let html = renderHealthBadges();
     
     // Tab navigation
     html += `
-      <div style="display: flex; gap: 0.5rem; margin-bottom: 1rem; border-bottom: 1px solid var(--surface3); padding-bottom: 0.5rem; flex-wrap: wrap;">
+      <div style="display: flex; gap: 0.5rem; margin-bottom: 1rem; border-bottom: 1px solid var(--surface3); padding-bottom: 0.5rem; flex-wrap: wrap; flex-shrink: 0;">
         <button class="tab-btn ${currentTab === 'metrics' ? 'active' : ''}" data-tab="metrics" style="padding: 0.5rem 1rem; border: 1px solid var(--surface3); background: ${currentTab === 'metrics' ? 'var(--accent)' : 'var(--surface2)'}; color: ${currentTab === 'metrics' ? 'var(--text)' : 'var(--text)'}; border-radius: 6px; cursor: pointer; font-size: 0.85rem; font-weight: 600;">📊 Metrics</button>
         <button class="tab-btn ${currentTab === 'strata' ? 'active' : ''}" data-tab="strata" style="padding: 0.5rem 1rem; border: 1px solid var(--surface3); background: ${currentTab === 'strata' ? 'var(--accent)' : 'var(--surface2)'}; color: ${currentTab === 'strata' ? 'var(--text)' : 'var(--text)'}; border-radius: 6px; cursor: pointer; font-size: 0.85rem; font-weight: 600;">🧠 Strata</button>
         <button class="tab-btn ${currentTab === 'journal' ? 'active' : ''}" data-tab="journal" style="padding: 0.5rem 1rem; border: 1px solid var(--surface3); background: ${currentTab === 'journal' ? 'var(--accent)' : 'var(--surface2)'}; color: ${currentTab === 'journal' ? 'var(--text)' : 'var(--text)'}; border-radius: 6px; cursor: pointer; font-size: 0.85rem; font-weight: 600;">📋 Journal & Events</button>
@@ -4495,17 +4504,44 @@ async function showProxyMetrics(model) {
     
     switch (currentTab) {
       case 'metrics':
-        html += renderMetricsTab(metrics, raw);
+        html += `<div style="flex: 1; min-height: 0; overflow: auto;">${renderMetricsTab(metrics, raw)}</div>`;
         break;
       case 'strata':
-        html += renderStrataTab();
+        html += `<div style="flex: 1; min-height: 0; overflow: auto;">${renderStrataTab()}</div>`;
         break;
       case 'journal':
         html += renderJournalTab();
         break;
     }
     
+    const previousJournalTable = contentEl.querySelector('#journal-events-table');
+    if (previousJournalTable) {
+      journalScrollTop = previousJournalTable.scrollTop;
+    }
     contentEl.innerHTML = html;
+
+    // The table is replaced on each render, so attach its scroll handler here.
+    const journalTable = contentEl.querySelector('#journal-events-table');
+    if (journalTable) {
+      journalTable.scrollTop = journalScrollTop;
+      journalTable.addEventListener('scroll', () => {
+        journalScrollTop = journalTable.scrollTop;
+        // Pause auto-refresh when scrolling
+        if (refreshInterval) {
+          clearInterval(refreshInterval);
+          refreshInterval = null;
+        }
+        // Resume auto-refresh after 3 seconds of no scrolling
+        clearTimeout(scrollTimeout);
+        scrollTimeout = setTimeout(() => {
+          scrollTimeout = null;
+          if (currentModal) {
+            if (refreshInterval) clearInterval(refreshInterval);
+            refreshInterval = setInterval(fetchAllData, 5000);
+          }
+        }, 3000);
+      });
+    }
     
     // Update summary badge in modal header
     const summaryBadgeEl = document.getElementById('proxy-metrics-summary-badge');
@@ -4611,7 +4647,7 @@ async function showProxyMetrics(model) {
   // Create modal
   const modalHtml = `
     <div id="proxy-metrics-modal" class="modal-overlay" style="display: flex; position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.5); z-index: 1500; align-items: center; justify-content: center;" aria-hidden="false">
-      <div class="modal-content" style="background: var(--surface); border: 1px solid var(--surface2); border-radius: 12px; max-width: 1100px; width: 95%; max-height: 85vh; overflow: hidden; padding: 1.5rem; box-shadow: 0 8px 32px rgba(0,0,0,0.3); display: flex; flex-direction: column;">
+      <div class="modal-content" style="background: var(--surface); border: 1px solid var(--surface2); border-radius: 12px; max-width: 1100px; width: 95%; height: 85vh; max-height: 85vh; overflow: hidden; padding: 1.5rem; box-shadow: 0 8px 32px rgba(0,0,0,0.3); display: flex; flex-direction: column;">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; flex-wrap: wrap; gap: 0.5rem;">
           <div style="display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap;">
             <h3 style="margin: 0; color: var(--text);">Mnemonic-Proxy Metrics: ${he(model)}</h3>
@@ -4619,7 +4655,7 @@ async function showProxyMetrics(model) {
           </div>
           <button id="proxy-metrics-close" style="background: none; border: none; color: var(--text2); font-size: 1.5rem; cursor: pointer; line-height: 1; padding: 0;">&times;</button>
         </div>
-        <div style="flex: 1; overflow: auto;" id="proxy-metrics-content">
+        <div style="flex: 1; min-height: 0; overflow: auto;" id="proxy-metrics-content">
           <div style="text-align: center; color: var(--text2); padding: 2rem;">Loading metrics...</div>
         </div>
         <div style="display: flex; gap: 0.5rem; justify-content: flex-end; margin-top: 1rem;">
@@ -4641,6 +4677,10 @@ async function showProxyMetrics(model) {
   const closeModal = () => {
     if (refreshInterval) clearInterval(refreshInterval);
     if (countdownInterval) clearInterval(countdownInterval);
+    if (scrollTimeout) clearTimeout(scrollTimeout);
+    refreshInterval = null;
+    countdownInterval = null;
+    scrollTimeout = null;
     if (currentModal) currentModal.remove();
     currentModal = null;
   };
@@ -4659,22 +4699,6 @@ async function showProxyMetrics(model) {
   await fetchAllData();
   
   // Start auto-refresh (paused when user scrolls in journal table)
-  let scrollTimeout = null;
-  const journalTable = document.getElementById('journal-events-table');
-  if (journalTable) {
-    journalTable.addEventListener('scroll', () => {
-      // Pause auto-refresh when scrolling
-      if (refreshInterval) {
-        clearInterval(refreshInterval);
-        refreshInterval = null;
-      }
-      // Resume auto-refresh after 3 seconds of no scrolling
-      clearTimeout(scrollTimeout);
-      scrollTimeout = setTimeout(() => {
-        refreshInterval = setInterval(fetchAllData, 5000);
-      }, 3000);
-    });
-  }
   refreshInterval = setInterval(fetchAllData, 5000);
   countdownInterval = startCountdown();
   
