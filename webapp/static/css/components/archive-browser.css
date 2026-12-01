@@ -645,6 +645,20 @@
 /* Prevent layout shift during virtualization */
 .archive-view-panel > div[style*="overflow-y: auto"] {
   contain: layout style;
+  /* Ensure VirtualList container has proper height constraint */
+  min-height: 0;
+  max-height: 100%;
+}
+
+/* Ensure journal list container properly constrains VirtualList scroll */
+#archive-journal-list {
+  min-height: 0;
+  max-height: 100%;
+}
+
+/* Ensure scrollbar appears on the list, not the modal */
+.archive-view-panel {
+  min-height: 0;
 }
 
 /* Conversation header row */
