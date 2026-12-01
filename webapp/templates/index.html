@@ -898,9 +898,27 @@ function updateMetricsChart(metricsData) {
               title: { display: false },
               legend: {
                 position: 'top',
-                labels: { color: chartTextColor, padding: 6, font: { size: 11 }, usePointStyle: true, pointStyleWidth: 8 }
+                labels: { 
+                  color: chartTextColor, 
+                  padding: 6, 
+                  font: { size: 11 }, 
+                  usePointStyle: true, 
+                  pointStyleWidth: 8,
+                  pointStyle: 'circle'
+                }
               },
-              tooltip: { enabled: true, mode: 'index', intersect: false }
+              tooltip: { 
+                enabled: true, 
+                mode: 'index', 
+                intersect: false,
+                callbacks: {
+                  label: function(context) {
+                    const label = context.dataset.label || '';
+                    const value = context.parsed.y;
+                    return `${label}: ${value}`;
+                  }
+                }
+              }
             },
             scales: {
               y1: {
@@ -1013,9 +1031,27 @@ function updateMetricsChart(metricsData) {
               title: { display: false },
               legend: {
                 position: 'top',
-                labels: { color: chartTextColor, padding: 6, font: { size: 11 }, usePointStyle: true, pointStyleWidth: 8 }
+                labels: { 
+                  color: chartTextColor, 
+                  padding: 6, 
+                  font: { size: 11 }, 
+                  usePointStyle: true, 
+                  pointStyleWidth: 8,
+                  pointStyle: 'circle'
+                }
               },
-              tooltip: { enabled: true, mode: 'index', intersect: false }
+              tooltip: { 
+                enabled: true, 
+                mode: 'index', 
+                intersect: false,
+                callbacks: {
+                  label: function(context) {
+                    const label = context.dataset.label || '';
+                    const value = context.parsed.y;
+                    return `${label}: ${value}`;
+                  }
+                }
+              }
             },
             scales: {
               y2: {
@@ -1024,7 +1060,8 @@ function updateMetricsChart(metricsData) {
                 position: 'right',
                 title: { display: true, text: 'Rate / %', color: chartTextColor, font: { size: 10, weight: '500' } },
                 ticks: { color: chartTextColor, font: { size: 10 }, maxTicksLimit: 4 },
-                grid: { color: chartGridColor }
+                grid: { color: chartGridColor },
+                max: 300
               },
               x: {
                 type: 'category',
