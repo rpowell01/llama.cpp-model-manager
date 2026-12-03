@@ -39,9 +39,22 @@ from webapp.models import InvalidModeError
 
 log = logging.getLogger("llamaweb.processes")
 
-# Cache for WSL host IP to avoid repeated log messages
+# Cache for WSL host IP. Intentionally not used to short-circuit resolution:
+# get_server_host() re-resolves on every call so WSL DHCP lease changes are
+# picked up immediately and stale IPs are never reused. The cache slot is kept
+# so invalidate_wsl_host_cache() has a well-defined target to clear.
 _wsl_host_cache: str | None = None
-_wsl_host_logged: bool = False
+
+
+def invalidate_wsl_host_cache() -> None:
+    """Invalidate the cached WSL host IP so the next get_server_host() call re-resolves it.
+
+    Call this from the status endpoint (or elsewhere) after a network change
+    (e.g. WSL DHCP renewal) so a stale host IP is not reused.
+    """
+    global _wsl_host_cache
+    _wsl_host_cache = None
+
 
 # Cache for Intel environment variables
 _intel_env_cache: dict[str, str] | None = None
@@ -231,8 +244,8 @@ def get_server_host(platform: str = "auto") -> str:
     Note: The host is resolved on each call to handle network changes (e.g., DHCP
     lease renewal in WSL+Windows mode) that could result in stale cached IPs.
     """
-    global _wsl_host_cache, _wsl_host_logged
-    
+    global _wsl_host_cache
+
     # When running in WSL with a Windows binary, the server runs on Windows
     # and listens on the Windows host IP. We need to connect to that IP.
     if platform == "auto":
@@ -240,17 +253,15 @@ def get_server_host(platform: str = "auto") -> str:
     is_wsl_windows = WSL and platform == "windows"
     
     if is_wsl_windows:
+        # Always re-resolve the WSL host IP so DHCP lease changes are picked up;
+        # never cache the result across calls (see _wsl_host_cache above).
         wsl_host = _get_wsl_host_ip()
         if wsl_host:
-            if not _wsl_host_logged:
-                log.info(f"WSL+Windows detected: using host {wsl_host} for client connections")
-                _wsl_host_logged = True
+            log.info(f"WSL+Windows detected: using host {wsl_host} for client connections")
             return wsl_host
         else:
             # Fallback: try 127.0.0.1 which may work if Windows has loopback enabled
-            if not _wsl_host_logged:
-                log.warning("WSL+Windows detected but could not determine host IP; falling back to 127.0.0.1")
-                _wsl_host_logged = True
+            log.warning("WSL+Windows detected but could not determine host IP; falling back to 127.0.0.1")
             return "127.0.0.1"
 
     # For all other cases (native Windows, native Linux), client connects to localhost
@@ -527,24 +538,30 @@ def _windows_process_alive(pid: int) -> bool:
         return False
 
 
-def _wait_windows_process_gone(pid: int, timeout: float = 10.0,
+def _wait_windows_process_gone(pid: int, timeout: float = 60.0,
                                interval: float = 0.5) -> bool:
     """Poll until a Windows PID no longer exists.
 
     taskkill returns before the process has actually exited; a llama-server
-    holding a large mlock'd model can take a long time to release its memory
-    and close its listening socket.
+    holding a large mlock'd model can take a long time (30-60s) to release its
+    mlock'd memory and close its listening socket. Polls with exponential
+    backoff so early checks are quick while the total budget can reach 60s.
 
     Returns:
         True if the process disappeared within the timeout.
     """
     deadline = time.monotonic() + timeout
+    delay = interval
+    max_delay = 5.0
     while True:
         if not _windows_process_alive(pid):
             return True
         if time.monotonic() >= deadline:
             return False
-        time.sleep(interval)
+        # Sleep no longer than the remaining time, then grow the delay.
+        remaining = deadline - time.monotonic()
+        time.sleep(min(delay, remaining))
+        delay = min(delay * 2, max_delay)
 
 
 def _linux_process_alive(pid: int) -> bool:
@@ -604,7 +621,7 @@ def _kill_tree(pid: int, model: str = "", platform: str = "auto") -> bool:
                 # taskkill reports success before the process has fully exited.
                 # A llama-server holding a large mlock'd model can take many
                 # seconds to tear down, so poll until the PID really disappears.
-                if _wait_windows_process_gone(pid, timeout=10.0):
+                if _wait_windows_process_gone(pid, timeout=60.0):
                     log.info(f"Windows process {pid} confirmed gone after attempt {attempt + 1}")
                     return True
 
@@ -746,12 +763,15 @@ def check_port_active(port: int, platform: str = "auto") -> bool:
         or (platform == "auto" and config.LLAMA_SERVER and str(config.LLAMA_SERVER).endswith('.exe'))
     )
     if is_wsl_windows:
-        # In WSL+Windows mode, the server binds to 0.0.0.0 on Windows
-        # Try the Windows host IP first (via get_server_host), then localhost as fallback
+        # In WSL+Windows mode, the server binds to 0.0.0.0 on Windows.
+        # Try the Windows host IP first (via get_server_host), then localhost,
+        # then host.docker.internal (works in WSL2 with host networking when the
+        # Windows IP is not reachable, e.g. firewall blocks loopback).
         wsl_host = get_server_host()
         if wsl_host and wsl_host != "127.0.0.1":
             hosts_to_try.append(wsl_host)
         hosts_to_try.append("127.0.0.1")
+        hosts_to_try.append("host.docker.internal")
     else:
         hosts_to_try.append(get_server_host())
 
@@ -1018,7 +1038,13 @@ def build_cmd(model: str, port: int | str, meta: dict[str, Any]) -> list[str]:
         bind_host = meta["bind_host"]
     elif WSL and is_windows_binary:
         bind_host = "0.0.0.0"
-    elif WSL and is_linux_binary:
+    elif WSL:
+        # Force 127.0.0.1 for ALL Linux binaries in WSL (use WSL flag, not
+        # binary type). This also covers platform="auto" where is_linux_binary
+        # is False and would otherwise fall through to DEFAULTS["host"] (0.0.0.0).
+        # Binding 0.0.0.0 in WSL2 registers a port-forwarding rule on the
+        # Windows side that persists after process death and blocks later
+        # llama-server.exe from binding the same port.
         bind_host = "127.0.0.1"
     else:
         bind_host = DEFAULTS["host"]

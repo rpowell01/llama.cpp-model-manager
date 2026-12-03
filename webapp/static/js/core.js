@@ -1,83 +1,16 @@
 /**
- * Core utility functions
+ * Core utility functions (ES6 module).
+ * Shared helpers imported by other modules; nothing is attached to window.
  */
 
-let _eventSource = null;
-
-/**
- * Initialize SSE log streaming
- */
-function initLogStream() {
-  if (_eventSource) return;
-  
-  const el = document.getElementById('log');
-  if (!el) return;
-  const contentEl = el.querySelector('.log-content');
-  if (!contentEl) return;
-
-  _eventSource = new EventSource('/api/logs/stream');
-  
-_eventSource.onmessage = function(event) {
-  try {
-    const entry = JSON.parse(event.data);
-    if (entry.timestamp && entry.message) {
-      const escapedMsg = he(entry.message);
-      const color = entry.color || 'inherit';
-      const isTiming = entry.message.includes('print_timing');
-      const classAttr = isTiming ? ' class="log-timing"' : '';
-      const logEntry = `<span style="color:${color}"${classAttr}>[${entry.timestamp}] ${escapedMsg}</span>\n`;
-      contentEl.insertAdjacentHTML('afterbegin', logEntry);
-        
-        // Limit to 1000 entries
-        const entries = contentEl.getElementsByTagName('span');
-        if (entries.length > 1000) {
-          while (entries.length > 1000) {
-            contentEl.removeChild(entries[entries.length - 1]);
-          }
-        }
-      }
-    } catch (e) {
-      // Ignore parse errors
-    }
-  };
-  
-  _eventSource.onerror = function() {
-    console.warn('Log stream disconnected, reconnecting...');
-    _eventSource.close();
-    _eventSource = null;
-    // Reconnect after 5 seconds
-    setTimeout(initLogStream, 5000);
-  };
-}
-
-/**
- * Format value as GB with 2 decimal places
- * @param {number|null} v - Value in GB
- * @returns {string} Formatted string or warning chip
- */
-function fmtGb(v) {
-  if (v == null) return '<span class="chip warn">missing</span>';
-  return v.toFixed(2) + ' GB';
-}
-
-/**
- * Format bytes as GB
- * @param {number} bytes - Bytes to format
- * @returns {string} Formatted GB string or 'Unknown size'
- */
-function fmtSize(bytes) {
-  if (!bytes || bytes === 0) return 'Unknown size';
-  const gb = bytes / (1024 ** 3);
-  return gb.toFixed(2) + ' GB';
-}
-
+import { state } from './state.js';
 
 /**
  * Escape string for HTML output (prevent XSS)
  * @param {string} str - String to escape
  * @returns {string} HTML-escaped string
  */
-function he(str) {
+export function he(str) {
   return String(str)
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
@@ -91,7 +24,7 @@ function he(str) {
  * @param {string} str - Input string
  * @returns {string} Safe ID
  */
-function safeId(str) {
+export function safeId(str) {
   return String(str).replace(/[^a-zA-Z0-9]/g, '_');
 }
 
@@ -100,8 +33,29 @@ function safeId(str) {
  * @param {string} str - String to escape
  * @returns {string} Escaped string
  */
-function jsEscape(str) {
+export function jsEscape(str) {
   return String(str).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+}
+
+/**
+ * Format value as GB with 2 decimal places
+ * @param {number|null} v - Value in GB
+ * @returns {string} Formatted string or warning chip
+ */
+export function fmtGb(v) {
+  if (v == null) return '<span class="chip warn">missing</span>';
+  return v.toFixed(2) + ' GB';
+}
+
+/**
+ * Format bytes as GB
+ * @param {number} bytes - Bytes to format
+ * @returns {string} Formatted GB string or 'Unknown size'
+ */
+export function fmtSize(bytes) {
+  if (!bytes || bytes === 0) return 'Unknown size';
+  const gb = bytes / (1024 ** 3);
+  return gb.toFixed(2) + ' GB';
 }
 
 /**
@@ -109,8 +63,8 @@ function jsEscape(str) {
  * @param {number} p - Port number
  * @returns {string} Full URL
  */
-function portUrl(p) {
-  return 'http://' + HOST + ':' + p;
+export function portUrl(p) {
+  return 'http://' + state.HOST + ':' + p;
 }
 
 /**
@@ -119,17 +73,17 @@ function portUrl(p) {
  * @param {string} msg - Message to log
  * @param {string} color - Optional color
  */
-function log(msg, color) {
+export function log(msg, color) {
   const el = document.getElementById('log');
   if (!el) return;
   const contentEl = el.querySelector('.log-content');
   if (!contentEl) return;
-  
+
   const ts = new Date().toISOString().slice(11, 19);
   const escapedMsg = he(msg);
   const entry = `<span style="color:${color || 'inherit'}">[${ts}] ${escapedMsg}</span>\n`;
   contentEl.insertAdjacentHTML('afterbegin', entry);
-  
+
   // Limit to 1000 entries to prevent excessive memory usage
   const entries = contentEl.getElementsByTagName('span');
   if (entries.length > 1000) {
@@ -146,16 +100,16 @@ function log(msg, color) {
  * @param {string} html - HTML markup to log
  * @param {string} color - Optional color
  */
-function logHtml(html, color) {
+export function logHtml(html, color) {
   const el = document.getElementById('log');
   if (!el) return;
   const contentEl = el.querySelector('.log-content');
   if (!contentEl) return;
-  
+
   const ts = new Date().toISOString().slice(11, 19);
   const entry = `<span style="color:${color || 'inherit'}">[${ts}] ${html}</span>\n`;
   contentEl.insertAdjacentHTML('afterbegin', entry);
-  
+
   // Limit to 1000 entries to prevent excessive memory usage
   const entries = contentEl.getElementsByTagName('span');
   if (entries.length > 1000) {
@@ -165,19 +119,16 @@ function logHtml(html, color) {
   }
 }
 
-// Auto-initialize log stream when DOM is ready
-document.addEventListener('DOMContentLoaded', initLogStream);
-
 /**
  * Show a prominent error notification (toast/modal) that demands attention
  * @param {string} message - Error message
  * @param {string} title - Optional title
  */
-function showError(message, title = "Error") {
+export function showError(message, title = "Error") {
   // Remove any existing error toast
   const existing = document.getElementById('error-toast');
   if (existing) existing.remove();
-  
+
   const toast = document.createElement('div');
   toast.id = 'error-toast';
   toast.style.cssText = `
@@ -197,7 +148,7 @@ function showError(message, title = "Error") {
     line-height: 1.5;
     animation: slideIn 0.3s ease;
   `;
-  
+
   // Add animation keyframes if not already added
   if (!document.getElementById('error-toast-styles')) {
     const style = document.createElement('style');
@@ -214,7 +165,7 @@ function showError(message, title = "Error") {
     `;
     document.head.appendChild(style);
   }
-  
+
   toast.innerHTML = `
     <div style="display: flex; align-items: flex-start; gap: 12px;">
       <span style="font-size: 24px; line-height: 1; flex-shrink: 0;">⚠</span>
@@ -227,9 +178,9 @@ function showError(message, title = "Error") {
               title="Dismiss">✕</button>
     </div>
   `;
-  
+
   document.body.appendChild(toast);
-  
+
   // Auto-dismiss after 15 seconds
   setTimeout(() => {
     if (toast.parentElement) {
@@ -239,4 +190,53 @@ function showError(message, title = "Error") {
   }, 15000);
 }
 
-window.showError = showError;
+let _eventSource = null;
+
+/**
+ * Initialize SSE log streaming
+ */
+export function initLogStream() {
+  if (_eventSource) return;
+
+  const el = document.getElementById('log');
+  if (!el) return;
+  const contentEl = el.querySelector('.log-content');
+  if (!contentEl) return;
+
+  _eventSource = new EventSource('/api/logs/stream');
+
+  _eventSource.onmessage = function(event) {
+    try {
+      const entry = JSON.parse(event.data);
+      if (entry.timestamp && entry.message) {
+        const escapedMsg = he(entry.message);
+        const color = entry.color || 'inherit';
+        const isTiming = entry.message.includes('print_timing');
+        const classAttr = isTiming ? ' class="log-timing"' : '';
+        const logEntry = `<span style="color:${color}"${classAttr}>[${entry.timestamp}] ${escapedMsg}</span>\n`;
+        contentEl.insertAdjacentHTML('afterbegin', logEntry);
+
+        // Limit to 1000 entries
+        const entries = contentEl.getElementsByTagName('span');
+        if (entries.length > 1000) {
+          while (entries.length > 1000) {
+            contentEl.removeChild(entries[entries.length - 1]);
+          }
+        }
+      }
+    } catch (e) {
+      // Ignore parse errors
+    }
+  };
+
+  _eventSource.onerror = function() {
+    console.warn('Log stream disconnected, reconnecting...');
+    _eventSource.close();
+    _eventSource = null;
+    // Reconnect after 5 seconds
+    setTimeout(initLogStream, 5000);
+  };
+}
+
+// Auto-initialize log stream when DOM is ready
+document.addEventListener('DOMContentLoaded', initLogStream);

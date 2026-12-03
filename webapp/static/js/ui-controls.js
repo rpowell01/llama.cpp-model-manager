@@ -1,6 +1,9 @@
 /**
- * UI rendering - tiles and panels
+ * UI rendering - tiles and panels (ES6 module)
  */
+
+import { he, safeId } from './core.js';
+import { ModalManager } from './chat.js';
 
 /**
  * Tile display preferences.
@@ -20,7 +23,7 @@ const TILE_PREFS_KEY = "tile_prefs";
 const HIDDEN_MODELS_CACHE_KEY = "hidden_models_cache";
 
 // Single source of truth for sort orders - values and their labels
-const TILE_SORT_ORDERS = [
+export const TILE_SORT_ORDERS = [
   { value: "name", label: "Alphabetical (A–Z)" },
   { value: "speed", label: "Speed rating (high → low)" },
   { value: "coding", label: "Coding rating (high → low)" },
@@ -378,8 +381,8 @@ function getSelectedContextOptionValue(options, storedValue, fallbackValue) {
 
 // Last rows/map handed to renderTiles, so a sort or visibility change can
 // re-render without another round trip to the server.
-let lastTileRows = [];
-let lastTileDlMap = {};
+export let lastTileRows = [];
+export let lastTileDlMap = {};
 
 /**
  * Sort model rows for tile display.
@@ -435,7 +438,7 @@ function sortModelRows(rows, order) {
  * @param {Object} r - Model data row from /api/status
  * @returns {{canStart: boolean, canStop: boolean}}
  */
-function modelActionState(r) {
+export function modelActionState(r) {
   const running = r.status && r.status.startsWith("running");
   const starting = r.status === "starting";
   const spec = r.speculative_decoding_model;
@@ -451,7 +454,7 @@ function modelActionState(r) {
  * @param {Object} dlMap - Download status map
  * @param {string} query - Search query for filtering
  */
-function renderTiles(rows, dlMap, query) {
+export function renderTiles(rows, dlMap, query) {
   const grid = document.getElementById("tile-grid");
   if (!grid) return;
 
@@ -878,7 +881,7 @@ function rerenderTiles() {
  * Apply a new tile preference and re-render.
  * @param {Object} changes - Partial preferences to merge in
  */
-function updateTilePrefs(changes) {
+export function updateTilePrefs(changes) {
   tilePrefs = { ...tilePrefs, ...changes };
   saveTilePrefs();
   rerenderTiles();
@@ -3751,10 +3754,15 @@ async function openPerformanceGraphModal(modelName, port, event) {
       window.startPerformanceGraphAutoRefresh();
     }
 
-    // NOW load metrics - canvas is visible so Chart.js can size correctly
-    if (modelSelect && typeof loadModelMetrics === 'function') {
-      loadModelMetrics({ target: modelSelect });
-    }
+    // Defer loading metrics until after the browser has painted the modal,
+    // so the canvas elements have proper dimensions from the flex layout.
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        if (modelSelect && typeof loadModelMetrics === 'function') {
+          loadModelMetrics({ target: modelSelect });
+        }
+      });
+    });
 
     if (event && event.target) {
       const btn = event.target;
@@ -3775,7 +3783,7 @@ window.openPerformanceGraphModal = openPerformanceGraphModal;
 /**
  * Show the performance graph modal and prompt for model selection (from toolbar)
  */
-function showPerformanceModal() {
+export function showPerformanceModal() {
   const modelSelect = document.getElementById('model-select');
   const modal = document.getElementById('performance-graph-modal');
   
@@ -3795,6 +3803,16 @@ function showPerformanceModal() {
   if (typeof window.startPerformanceGraphAutoRefresh === 'function') {
     window.startPerformanceGraphAutoRefresh();
   }
+
+  // Defer loading metrics until after the browser has painted the modal,
+  // so the canvas elements have proper dimensions from the flex layout.
+  requestAnimationFrame(() => {
+    requestAnimationFrame(() => {
+      if (modelSelect && typeof loadModelMetrics === 'function' && modelSelect.value) {
+        loadModelMetrics({ target: modelSelect });
+      }
+    });
+  });
 
   // Add event listener for Open Archive button
   const openArchiveBtn = document.getElementById('open-archive-from-perf-btn');

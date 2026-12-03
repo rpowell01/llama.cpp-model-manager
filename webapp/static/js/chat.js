@@ -1,6 +1,9 @@
 /**
- * Chat module - modal chat interface with streaming not used (fetch-based)
+ * Chat module - modal chat interface with streaming not used (fetch-based) (ES6 module)
  */
+
+import { he, safeId } from './core.js';
+import { state } from './state.js';
 
 // Render chat messages for a specific model
 function renderChatMessages(modelName) {
@@ -9,7 +12,7 @@ function renderChatMessages(modelName) {
   if (!messagesDiv) return;
 
   messagesDiv.innerHTML = "";
-  const history = chatHistory[modelName] || [];
+  const history = state.chatHistory[modelName] || [];
 
   history.forEach((msg) => {
     const msgEl = document.createElement("div");
@@ -48,16 +51,16 @@ async function sendChatMessage(modelName) {
     ) || 300;
 
   // Add user message to history and UI
-  if (!chatHistory[modelName]) chatHistory[modelName] = [];
-  chatHistory[modelName].push({ role: "user", content });
+  if (!state.chatHistory[modelName]) state.chatHistory[modelName] = [];
+  state.chatHistory[modelName].push({ role: "user", content });
   // Cap chat history to 100 messages to prevent memory growth
   const MAX_HISTORY = 100;
-  if (chatHistory[modelName].length > MAX_HISTORY) {
-    chatHistory[modelName] = chatHistory[modelName].slice(-MAX_HISTORY);
+  if (state.chatHistory[modelName].length > MAX_HISTORY) {
+    state.chatHistory[modelName] = state.chatHistory[modelName].slice(-MAX_HISTORY);
   }
   localStorage.setItem(
     "chat_history_" + modelName,
-    JSON.stringify(chatHistory[modelName]),
+    JSON.stringify(state.chatHistory[modelName]),
   );
   input.value = "";
   localStorage.removeItem("chat_input_" + modelName);
@@ -81,7 +84,7 @@ async function sendChatMessage(modelName) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         model: modelName,
-        messages: chatHistory[modelName].map((m) => ({
+        messages: state.chatHistory[modelName].map((m) => ({
           role: m.role,
           content: m.content,
         })),
@@ -111,18 +114,18 @@ async function sendChatMessage(modelName) {
     }
 
     // Add assistant response to history
-    chatHistory[modelName].push({
+    state.chatHistory[modelName].push({
       role: "assistant",
       content: assistantMessage,
     });
     // Cap chat history to 100 messages to prevent memory growth
     const MAX_HISTORY = 100;
-    if (chatHistory[modelName].length > MAX_HISTORY) {
-      chatHistory[modelName] = chatHistory[modelName].slice(-MAX_HISTORY);
+    if (state.chatHistory[modelName].length > MAX_HISTORY) {
+      state.chatHistory[modelName] = state.chatHistory[modelName].slice(-MAX_HISTORY);
     }
     localStorage.setItem(
       "chat_history_" + modelName,
-      JSON.stringify(chatHistory[modelName]),
+      JSON.stringify(state.chatHistory[modelName]),
     );
     renderChatMessages(modelName);
 
@@ -154,7 +157,7 @@ async function sendChatMessage(modelName) {
 /**
  * ModalManager for accessible modal handling (focus trap, escape close)
  */
-const ModalManager = {
+export const ModalManager = {
   activeModal: null,
   lastFocusedElement: null,
   focusableSelector:
@@ -261,18 +264,20 @@ const ModalManager = {
   },
 };
 
+window.ModalManager = ModalManager;
+
 // Render chat interface inside modal
 function renderChatInModal(modelName) {
   const modelSafeId = safeId(modelName);
   const contentDiv = document.getElementById("chat-modal-content");
   if (!contentDiv) return;
 
-  if (!chatHistory[modelName]) {
-    chatHistory[modelName] = [];
+  if (!state.chatHistory[modelName]) {
+    state.chatHistory[modelName] = [];
   }
 
   // Get model data for performance metrics and max tokens
-  const modelData = currentModelRows.find((r) => r.model === modelName);
+  const modelData = state.currentModelRows.find((r) => r.model === modelName);
   const isRunning =
     modelData && modelData.status && modelData.status.startsWith("running");
   const ppVal = isRunning && modelData.pp ? modelData.pp + " ms" : "-";

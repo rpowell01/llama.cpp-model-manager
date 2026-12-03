@@ -1,7 +1,16 @@
 /**
- * Initialization and Event Listeners
+ * Initialization and Event Listeners (ES6 module)
  * Sets up all DOM event handlers and initial application state
  */
+
+import { he, safeId } from './core.js';
+import { state } from './state.js';
+import { initPerformanceGraph, loadModelMetrics, cleanup as cleanupPerformanceGraph } from './performance-graph.js';
+import { ModalManager } from './chat.js';
+import { refresh, selectModel, getSelectedModelId } from './model-manager.js';
+import { TILE_SORT_ORDERS, renderTiles, updateTilePrefs, showPerformanceModal, lastTileRows, lastTileDlMap } from './ui-controls.js';
+import { openAddModelModal } from './add-model.js';
+import { updateModelRepo, selectBestRepo } from './hf-integration.js';
 
 // Wait for DOM to be ready
 document.addEventListener('DOMContentLoaded', function() {
@@ -27,6 +36,13 @@ function init() {
    initHfModal();
    initChatModal();
    initKiloConfigModal();
+
+   // Performance graph modal: wire up chart listeners and the toolbar button
+   initPerformanceGraph();
+   const performanceBtn = document.getElementById('performanceBtn');
+   if (performanceBtn) {
+     performanceBtn.addEventListener('click', showPerformanceModal);
+   }
 
    // Restore chat input from localStorage (if needed)
    restoreChatInputs();
@@ -152,7 +168,7 @@ function initTileControls() {
     hideModelCheckbox.addEventListener('change', function() {
       updateTilePrefs({ hideModel: this.checked });
       // Re-render tiles with new hideModel preference
-      if (window.renderTiles) {
+      if (renderTiles) {
         renderTiles(lastTileRows, lastTileDlMap, document.getElementById('search').value.toLowerCase());
       }
     });
@@ -298,8 +314,8 @@ function initChatModal() {
 
    // Register performance graph modal (cleanup only)
    ModalManager.register('performance-graph-modal', () => {
-     if (typeof window.cleanupPerformanceGraph === 'function') {
-       window.cleanupPerformanceGraph();
+     if (typeof cleanupPerformanceGraph === 'function') {
+       cleanupPerformanceGraph();
      }
    });
 
@@ -309,8 +325,8 @@ function initChatModal() {
       if (e.target && e.target.id === 'chat-modal-clear') {
         const modelName = chatModal.getAttribute('data-model-name');
         if (modelName) {
-          if (chatHistory[modelName]) {
-            chatHistory[modelName] = [];
+          if (state.chatHistory[modelName]) {
+            state.chatHistory[modelName] = [];
           }
           const safeId = modelName.replace(/[^a-zA-Z0-9]/g, '_');
           const messagesDiv = document.getElementById(`chat-messages-${safeId}`);
@@ -336,7 +352,7 @@ function initChatModal() {
   }
 
   // Global function to open chat modal (called by tile button)
-  window.openChatModal = function(modelName) {
+  function openChatModal(modelName) {
     // Store model name on modal for later use
     chatModal.setAttribute('data-model-name', modelName);
 

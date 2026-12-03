@@ -750,20 +750,42 @@ class MnemonicProxyManager:
         return False
     
     def _cleanup(self) -> None:
-        """Clean up process references and reap child process."""
+        """Clean up process references and reap child process (and its tree)."""
         # Reap the child process to prevent zombies
         if self._process:
+            pid = self._process.pid
             try:
                 # Try to wait with a short timeout
                 self._process.wait(timeout=2.0)
             except subprocess.TimeoutExpired:
-                # Process still alive after kill, force reap
+                # Process still alive after terminate: kill it, then wait again.
+                try:
+                    self._process.kill()
+                except Exception:
+                    pass
                 try:
                     self._process.wait(timeout=1.0)
                 except subprocess.TimeoutExpired:
-                    pass  # Give up, process will be reaped by init
-            except Exception:
-                pass  # Ignore any other errors during reap
+                    pass  # Give up; init will reap it
+
+            # Reap any remaining child processes (grandchildren) so the whole
+            # tree is reaped and no zombies are left behind.
+            try:
+                import psutil
+                try:
+                    proc = psutil.Process(pid)
+                    children = proc.children(recursive=True)
+                except (psutil.NoSuchProcess, psutil.AccessDenied):
+                    children = []
+                for child in children:
+                    try:
+                        child.kill()
+                    except (psutil.NoSuchProcess, psutil.AccessDenied):
+                        pass
+                if children:
+                    psutil.wait_procs(children, timeout=1.0)
+            except ImportError:
+                pass
         
         # Clean up stale lock files in data directory
         # This helps prevent "data directory is in use" errors on next start

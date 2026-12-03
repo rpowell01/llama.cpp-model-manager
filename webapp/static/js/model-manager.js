@@ -1,6 +1,10 @@
 /**
- * Model management and UI refresh logic
+ * Model management and UI refresh logic (ES6 module)
  */
+
+import { he, safeId, logHtml, showError, fmtGb } from './core.js';
+import { state } from './state.js';
+import { renderTiles, modelActionState, updateTilePrefs } from './ui-controls.js';
 
 // Cache for model metrics to avoid excessive polling
 const modelMetricsCache = new Map();
@@ -9,23 +13,20 @@ const METRICS_CACHE_TTL = 5000; // 5 seconds
 // Candidate list for "Draft Model Path" select (models flagged as speculative decoding models)
 let currentSpecDraftModels = [];
 
-// selectedModel is declared in state.js (loaded before this script)
+// state.selectedModel is declared in state.js (loaded before this script)
 // Currently selected model (set by selectModel())
-// let selectedModel = null;
+// let state.selectedModel = null;
 
 /**
  * Get the currently selected model name.
  * @returns {string|null} Selected model name or null
  */
-function getSelectedModelId() {
-  return selectedModel;
+export function getSelectedModelId() {
+  return state.selectedModel;
 }
 
-// Explicitly attach to window for global access (used by toolbar button)
-window.getSelectedModelId = getSelectedModelId;
-
 /**
- * Get the list of speculative-decoding model candidates from currentModelRows.
+ * Get the list of speculative-decoding model candidates from state.currentModelRows.
  * Called during refresh so the panel render has fresh options.
  */
 function getSpecDraftModels() {
@@ -33,11 +34,11 @@ function getSpecDraftModels() {
 }
 
 /**
- * Refresh the speculative-decoding candidate list from currentModelRows.
- * Call this after currentModelRows is updated (e.g., in refresh()).
+ * Refresh the speculative-decoding candidate list from state.currentModelRows.
+ * Call this after state.currentModelRows is updated (e.g., in refresh()).
  */
 function updateSpecDraftModels() {
-  currentSpecDraftModels = currentModelRows.filter(r => r.speculative_decoding_model);
+  currentSpecDraftModels = state.currentModelRows.filter(r => r.speculative_decoding_model);
 }
 
 /**
@@ -247,12 +248,12 @@ function formatMetricsTooltip(metrics) {
  * Select a model to show its properties panel
  * @param {string} modelName
  */
-function selectModel(modelName) {
+export function selectModel(modelName) {
   // Normalize the model name for consistent matching
   const normalizedModelName = normalizeModelName(modelName);
   
   // Find the model using normalized comparison
-  const modelData = currentModelRows.find(r => normalizeModelName(r.model) === normalizedModelName);
+  const modelData = state.currentModelRows.find(r => normalizeModelName(r.model) === normalizedModelName);
   if (!modelData) {
     console.error('Model data not found for', modelName);
     return;
@@ -260,7 +261,7 @@ function selectModel(modelName) {
 
   // Use the original (unnormalized) model name for display
   const displayName = modelData.model;
-  selectedModel = displayName;
+  state.selectedModel = displayName;
   
   // Update tile selection visual state
   updateTileSelection(displayName);
@@ -275,8 +276,6 @@ function selectModel(modelName) {
   renderPanelProperties(modelData, displayName);
 }
 
-// Explicitly attach to window for global access
-window.selectModel = selectModel;
 
 /**
  * Update tile selection visual state
@@ -312,7 +311,7 @@ function normalizeModelName(name) {
  * Close the properties panel
  */
 function closePanel() {
-  selectedModel = null;
+  state.selectedModel = null;
   // Clear tile selection visual state
   document.querySelectorAll('.tile').forEach(tile => {
     tile.classList.remove('selected');
@@ -327,12 +326,12 @@ function closePanel() {
  * Refresh model list and status
  * @param {boolean} showLoading
  */
-async function refresh(showLoading = true) {
-  if (isRefreshing) {
+export async function refresh(showLoading = true) {
+  if (state.isRefreshing) {
     console.log('Refresh already in progress, skipping');
     return;
   }
-  isRefreshing = true;
+  state.isRefreshing = true;
   console.log('refresh() called, showLoading:', showLoading);
   if (showLoading) {
     const loadingEl = document.getElementById('loading');
@@ -394,7 +393,7 @@ async function refresh(showLoading = true) {
      }
      console.log('After deduplication:', deduplicated.length, 'models');
      
-     currentModelRows = deduplicated;
+     state.currentModelRows = deduplicated;
      updateSpecDraftModels();
 
      // Use separate controller for download-status fetch
@@ -431,19 +430,19 @@ async function refresh(showLoading = true) {
 
       renderTiles(deduplicated, dlMap, document.getElementById('search').value.toLowerCase());
 
-      if (selectedModel) {
+      if (state.selectedModel) {
         // Re-apply tile selection after re-render
-        updateTileSelection(selectedModel);
+        updateTileSelection(state.selectedModel);
         
         // Use normalized comparison to find the model
-        const normalizedSelected = normalizeModelName(selectedModel);
-        const modelData = currentModelRows.find(r => normalizeModelName(r.model) === normalizedSelected);
+        const normalizedSelected = normalizeModelName(state.selectedModel);
+        const modelData = state.currentModelRows.find(r => normalizeModelName(r.model) === normalizedSelected);
         if (modelData) {
           // Use the original (unnormalized) model name for display
           const displayName = modelData.model;
           renderPanelProperties(modelData, displayName);
         } else {
-          console.warn('Model not found after refresh:', selectedModel);
+          console.warn('Model not found after refresh:', state.selectedModel);
           closePanel();
         }
       }
@@ -452,19 +451,16 @@ async function refresh(showLoading = true) {
   } finally {
     const loadingEl = document.getElementById('loading');
     if (loadingEl) loadingEl.style.display = 'none';
-    isRefreshing = false;
+    state.isRefreshing = false;
   }
 }
-
-// Explicitly attach to window for global access (needed by init.js)
-window.refresh = refresh;
 
 /**
  * Perform a model action (start/stop)
  * @param {string} model
  * @param {string} verb
  */
-async function act(model, verb) {
+export async function act(model, verb) {
   const btn = event.target;
   console.log('act() called with model:', model, 'verb:', verb, 'btn:', btn);
   btn.disabled = true;
@@ -508,8 +504,8 @@ async function act(model, verb) {
       console.log('Calling refresh()');
       refresh(true);
       if (verb === 'start') {
-        if (startingIntervals[model]) {
-          clearInterval(startingIntervals[model]);
+        if (state.startingIntervals[model]) {
+          clearInterval(state.startingIntervals[model]);
         }
         const intervalId = setInterval(async () => {
           // Fetch status for just this model to avoid full refresh (which closes panel and loses unsaved changes)
@@ -520,14 +516,14 @@ async function act(model, verb) {
             });
             if (res.ok) {
               const modelData = await res.json();
-              // Update the model in currentModelRows
-              const idx = currentModelRows.findIndex(r => r.model === model);
+              // Update the model in state.currentModelRows
+              const idx = state.currentModelRows.findIndex(r => r.model === model);
               if (idx >= 0) {
-                currentModelRows[idx] = modelData;
+                state.currentModelRows[idx] = modelData;
                 // Update only this tile in the grid
                 updateSingleTile(modelData);
                 // If this model's panel is open, update the panel without losing form state
-                if (selectedModel === model) {
+                if (state.selectedModel === model) {
                   updatePanelProperties(modelData);
                 }
               }
@@ -540,7 +536,7 @@ async function act(model, verb) {
               const modelRunning = modelData && modelData.status !== 'starting';
               if (modelRunning && (!proxyEnabled || proxyRunning) && (!mcpEnabled || mcpRunning)) {
                 clearInterval(intervalId);
-                delete startingIntervals[model];
+                delete state.startingIntervals[model];
                 // Do a full refresh once everything is fully started to sync all state
                 refresh(false);
               }
@@ -551,7 +547,7 @@ async function act(model, verb) {
             await refresh(false);
           }
         }, 2000);
-        startingIntervals[model] = intervalId;
+        state.startingIntervals[model] = intervalId;
       }
     }, delay);
   } catch (e) {
@@ -680,10 +676,5 @@ function updatePanelProperties(modelData) {
   }
 }
 
-// Expose metrics functions and act globally for tooltip and panel use
-window.fetchModelMetrics = fetchModelMetrics;
-window.formatMetricsTooltip = formatMetricsTooltip;
-window.act = act;
-window.updateSingleTile = updateSingleTile;
-window.updatePanelProperties = updatePanelProperties;
+export { fetchModelMetrics, formatMetricsTooltip, updateSingleTile, updatePanelProperties };
 

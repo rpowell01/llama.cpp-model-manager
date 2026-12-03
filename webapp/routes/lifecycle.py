@@ -136,10 +136,12 @@ def _stop_model(model: str, port: int) -> tuple[bool, int | None]:
     # poll (rather than sample once) before deciding the model is stopped.
     port_free = wait_port_free(port, timeout=20.0)
 
-    # Last resort: force-kill every llama-server process in both namespaces.
+    # Last resort: force-kill only llama-server processes belonging to the
+    # target model (port ownership verified), so other models are not killed
+    # as collateral damage.
     if not port_free:
-        log.warning(f"Port {port} still occupied after kill; force-killing all llama-server processes for {model}")
-        _force_kill_all_llama()
+        log.warning(f"Port {port} still occupied after kill; force-killing llama-server processes for {model}")
+        _force_kill_all_llama(model, port)
         port_free = wait_port_free(port, timeout=25.0)
 
     # A model is only stopped once nothing is listening on its port.
@@ -219,15 +221,47 @@ def _kill_all_llama_processes() -> int:
     return killed
 
 
-def _force_kill_all_llama() -> int:
-    """Force kill every llama-server process, in both Linux and Windows namespaces.
+def _force_kill_all_llama(model: str = "", port: int = 0) -> int:
+    """Force kill only llama-server processes belonging to the target model.
 
     Used as a last resort when a port is still occupied after a targeted kill.
+    Unlike a blanket kill-all, this only kills processes that own the target
+    port and belong to the target model, so other models' llama-server
+    processes are not killed as collateral damage.
+
+    Args:
+        model: Model name to match against the _wsl_pids mapping / cmdline.
+        port: Port whose ownership is verified before killing a process.
 
     Returns:
-        Number of Linux processes killed.
+        Number of processes killed.
     """
     killed = 0
+
+    # PIDs known to belong to the target model (WSL Windows model -> pid map).
+    model_pids: set[int] = set()
+    with _wsl_pids_lock:
+        if model and model in _wsl_pids:
+            model_pids.add(_wsl_pids[model])
+
+    def _belongs_to_model(pid: int) -> bool:
+        if not model:
+            return True
+        if pid in model_pids:
+            return True
+        # Linux: best-effort match of the model name in the process cmdline.
+        try:
+            cmdline = psutil.Process(pid).cmdline()
+            if any(model in str(arg) for arg in cmdline):
+                return True
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            pass
+        return False
+
+    def _owns_port(pid: int) -> bool:
+        if not port:
+            return True
+        return _find_pid_by_port_unix(port) == pid or _windows_port_listener_pid(port) == pid
 
     # Windows processes (only meaningful when running under WSL)
     if WSL:
@@ -236,18 +270,39 @@ def _force_kill_all_llama() -> int:
             for image in ("llama-server.exe", "llama-server"):
                 try:
                     result = subprocess.run(
-                        [cmd_path, "/c", f"taskkill /F /IM {image} 2>&1"],
+                        [cmd_path, "/c", f'tasklist /FO CSV /NH /FI "IMAGENAME eq {image}" 2>&1'],
                         capture_output=True, text=True, timeout=15,
                     )
-                    log.info(f"Force kill all {image}: rc={result.returncode}, out={result.stdout.strip()}")
+                    for line in result.stdout.strip().splitlines():
+                        parts = [p.strip('"') for p in line.split(",")]
+                        if len(parts) >= 2 and parts[1].isdigit():
+                            win_pid = int(parts[1])
+                            if not _belongs_to_model(win_pid):
+                                continue
+                            if not _owns_port(win_pid):
+                                continue
+                            try:
+                                subprocess.run(
+                                    [cmd_path, "/c", f"taskkill /F /PID {win_pid} 2>&1"],
+                                    capture_output=True, text=True, timeout=10,
+                                )
+                                killed += 1
+                                log.info(f"Force killed {model or 'unknown'} Windows pid={win_pid}")
+                            except Exception as e:
+                                log.warning(f"Force kill of Windows pid {win_pid} failed: {e}")
                 except Exception as e:
                     log.warning(f"Force kill all {image} failed: {e}")
 
     # Linux processes
     for pid in pids_of_llama():
+        if not _belongs_to_model(pid):
+            continue
+        if not _owns_port(pid):
+            continue
         try:
-            _kill_tree(pid, "", "linux")
+            _kill_tree(pid, model, "linux")
             killed += 1
+            log.info(f"Force killed {model or 'unknown'} Linux pid={pid}")
         except Exception as e:
             log.warning(f"Force kill of Linux pid {pid} failed: {e}")
 

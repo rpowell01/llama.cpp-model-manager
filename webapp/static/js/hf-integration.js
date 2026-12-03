@@ -1,6 +1,9 @@
 /**
- * Hugging Face integration - repo search and selection
+ * Hugging Face integration - repo search and selection (ES6 module)
  */
+
+import { he, safeId } from './core.js';
+import { ModalManager } from './chat.js';
 
 // Modal state
 let currentRepoSearchModel = null;

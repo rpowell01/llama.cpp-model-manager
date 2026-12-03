@@ -1,0 +1,592 @@
+/**
+ * Performance graph modal logic (ES6 module).
+ *
+ * Extracted from the inline script previously embedded in index.html (web-w0yp).
+ * All chart state is module-local, so nothing leaks into window
+ * (window.metricTimestamps === undefined after conversion).
+ *
+ * Exports:
+ *   initPerformanceGraph()   - wire up model/time-range change listeners
+ *   loadModelMetrics(event)  - load metrics for the selected model
+ *   cleanup()                - stop auto-refresh and destroy charts
+ *   start/stopPerformanceGraphAutoRefresh()
+ */
+
+import { he } from './core.js';
+import { state } from './state.js';
+
+// Canvas elements for the two charts (may be null before the modal opens).
+const performanceChartTime = document.getElementById('metrics-canvas-time');
+const performanceChartRate = document.getElementById('metrics-canvas-rate');
+const modelSelect = document.getElementById('model-select') || {};
+const timeRangeSelect = document.getElementById('time-range-select') || {};
+
+let metricsChart = null;
+let metricsChartTime = null;
+let metricsChartRate = null;
+
+// Historical metrics for the time-series chart (module-local, never on window).
+const MAX_METRIC_POINTS = 10000;
+let metricTimestamps = [];
+let metricPromptEvalTimes = [];
+let metricPromptEvalRates = [];
+let metricGenEvalTimes = [];
+let metricGenRates = [];
+let metricSpecAcceptanceRates = [];
+let metricSpecSpeedups = [];
+let lastMetricModel = '';
+let currentTimeRange = '24h';
+
+// Auto-refresh interval for the performance graph modal.
+let performanceGraphRefreshInterval = null;
+const PERFORMANCE_REFRESH_INTERVAL_MS = 60000;
+
+// Guard against overlapping fetches / data mixing during a model switch.
+let isLoading = false;
+let abortController = null;
+
+// ---------------------------------------------------------------------------
+// Auto-refresh
+// ---------------------------------------------------------------------------
+
+export function startPerformanceGraphAutoRefresh() {
+  if (performanceGraphRefreshInterval) {
+    clearInterval(performanceGraphRefreshInterval);
+  }
+  performanceGraphRefreshInterval = setInterval(() => {
+    // Only refresh if the modal is currently open and a model is selected.
+    const modal = document.getElementById('performance-graph-modal');
+    const isModalOpen = modal && modal.style.display === 'flex';
+    const modelName = modelSelect?.value;
+    if (isModalOpen && modelName) {
+      loadModelMetrics();
+    }
+  }, PERFORMANCE_REFRESH_INTERVAL_MS);
+}
+
+export function stopPerformanceGraphAutoRefresh() {
+  if (performanceGraphRefreshInterval) {
+    clearInterval(performanceGraphRefreshInterval);
+    performanceGraphRefreshInterval = null;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Chart helpers
+// ---------------------------------------------------------------------------
+
+function ensureCanvasSize(canvas) {
+  if (!canvas) return;
+  const rect = canvas.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = Math.max(1, Math.floor(rect.width * dpr));
+  canvas.height = Math.max(1, Math.floor(rect.height * dpr));
+  canvas.style.width = rect.width + 'px';
+  canvas.style.height = rect.height + 'px';
+}
+
+function destroyCharts() {
+  if (metricsChartTime) {
+    metricsChartTime.destroy();
+    metricsChartTime = null;
+  }
+  if (metricsChartRate) {
+    metricsChartRate.destroy();
+    metricsChartRate = null;
+  }
+  metricsChart = null;
+}
+
+// Render the chart from the accumulated history. Used when a fetch fails so
+// the graph keeps the data it already has instead of going blank.
+function renderMetricsChartFromHistory() {
+  updateMetricsChart({
+    timestamps: metricTimestamps,
+    prompt_eval_times: metricPromptEvalTimes,
+    prompt_eval_rates: metricPromptEvalRates,
+    gen_eval_times: metricGenEvalTimes,
+    gen_rates: metricGenRates,
+    spec_acceptance_rates: metricSpecAcceptanceRates,
+    spec_speedups: metricSpecSpeedups,
+  });
+}
+
+// Show a message under the chart (stale or unavailable metrics). Passing a
+// falsy message hides the message area.
+function setMetricsStatus(message) {
+  const info = document.getElementById('metrics-info');
+  if (!info) return;
+  if (!message) {
+    info.style.display = 'none';
+    info.innerHTML = '<p>No metrics data available for this model.</p>';
+    return;
+  }
+  info.style.display = 'block';
+  info.textContent = message;
+}
+
+// ---------------------------------------------------------------------------
+// Metrics loading
+// ---------------------------------------------------------------------------
+
+/**
+ * Load metrics for the selected model and display in the chart.
+ *
+ * web-4l1j: guards against overlapping fetches (isLoading), cancels the
+ * previous fetch with an AbortController, and only refreshes when the modal
+ * is open and a model is selected.
+ */
+export async function loadModelMetrics(event) {
+  const modelName = (event?.target?.value) || (modelSelect?.value) || '';
+  if (!modelName) return;
+
+  // Only refresh when the modal is open and a model is selected.
+  const modal = document.getElementById('performance-graph-modal');
+  const isModalOpen = modal && modal.style.display === 'flex';
+  if (!isModalOpen) return;
+
+  // Cancel any in-flight fetch before starting a new one.
+  if (abortController) {
+    try {
+      abortController.abort();
+    } catch (e) {
+      // AbortController already aborted; ignore.
+    }
+  }
+  abortController = new AbortController();
+
+  // Guard against concurrent loads mixing data during a model switch.
+  if (isLoading) return;
+  isLoading = true;
+
+  try {
+    const modelData = state.currentModelRows?.find((r) => r.model === modelName);
+    const isRunning =
+      modelData && modelData.status && modelData.status.startsWith('running');
+
+    // Running or stopped: use CSV data (same logic for both).
+    const response = await fetch('/api/get-metrics-from-csv', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: modelName, time_range: currentTimeRange }),
+      signal: abortController.signal,
+    });
+    const data = await response.json();
+
+    if (data.error) {
+      setMetricsStatus(data.error);
+      renderMetricsChartFromHistory();
+      return;
+    }
+
+    // Clear history before loading new data (CSV returns full history).
+    if (modelName !== lastMetricModel) {
+      metricTimestamps = [];
+      metricPromptEvalTimes = [];
+      metricPromptEvalRates = [];
+      metricGenEvalTimes = [];
+      metricGenRates = [];
+      metricSpecAcceptanceRates = [];
+      metricSpecSpeedups = [];
+      lastMetricModel = modelName;
+    }
+
+    if (data.metrics && data.metrics.length > 0) {
+      setMetricsStatus(`Loaded ${data.num_rows} historical metric records from CSV file.`);
+      data.metrics.forEach((m) => {
+        const ts = m.timestamp || new Date().toISOString();
+        metricTimestamps.push(ts);
+        metricPromptEvalTimes.push(m.prompt_eval_ms_per_token || 0);
+        metricPromptEvalRates.push(m.prompt_eval_rate_tokens_per_sec || 0);
+        metricGenEvalTimes.push(m.gen_eval_ms_per_token || 0);
+        metricGenRates.push(m.gen_rate_tokens_per_sec || 0);
+        metricSpecAcceptanceRates.push(m.spec_acceptance_rate_pct || 0);
+        metricSpecSpeedups.push(m.spec_est_speedup || 0);
+      });
+
+      if (metricTimestamps.length > MAX_METRIC_POINTS) {
+        const excess = metricTimestamps.length - MAX_METRIC_POINTS;
+        metricTimestamps = metricTimestamps.slice(excess);
+        metricPromptEvalTimes = metricPromptEvalTimes.slice(excess);
+        metricPromptEvalRates = metricPromptEvalRates.slice(excess);
+        metricGenEvalTimes = metricGenEvalTimes.slice(excess);
+        metricGenRates = metricGenRates.slice(excess);
+        metricSpecAcceptanceRates = metricSpecAcceptanceRates.slice(excess);
+        metricSpecSpeedups = metricSpecSpeedups.slice(excess);
+      }
+
+      renderMetricsChartFromHistory();
+    } else {
+      setMetricsStatus('No historical metrics data available for this model. Please run the model for at least one iteration to generate metrics.');
+      renderMetricsChartFromHistory();
+    }
+  } catch (error) {
+    if (error.name === 'AbortError') {
+      return; // Fetch was superseded by a newer request.
+    }
+    console.error('Error loading CSV metrics:', error);
+    setMetricsStatus(`Failed to load historical metrics: ${error.message || error}`);
+    renderMetricsChartFromHistory();
+  } finally {
+    isLoading = false;
+  }
+}
+
+function updateMetricsChart(metricsData) {
+  destroyCharts();
+
+  ensureCanvasSize(performanceChartTime);
+  ensureCanvasSize(performanceChartRate);
+
+  const ctxTime = performanceChartTime ? performanceChartTime.getContext('2d') : null;
+  const ctxRate = performanceChartRate ? performanceChartRate.getContext('2d') : null;
+
+  const labels = metricsData.timestamps || [];
+  const promptEvalTimes = metricsData.prompt_eval_times || [];
+  const promptEvalRates = metricsData.prompt_eval_rates || [];
+  const genEvalTimes = metricsData.gen_eval_times || [];
+  const genRates = metricsData.gen_rates || [];
+  const specAcceptanceRates = metricsData.spec_acceptance_rates || [];
+  const specSpeedups = metricsData.spec_speedups || [];
+
+  const rootStyles = getComputedStyle(document.documentElement);
+  const chartTextColor = rootStyles.getPropertyValue('--chart-text').trim() || '#e0e0e0';
+  const chartGridColor = rootStyles.getPropertyValue('--chart-grid').trim() || '#4a5a8a';
+
+  const Chart = window.Chart;
+  if (!Chart || !ctxTime || !ctxRate) {
+    setMetricsStatus('Chart.js is not available.');
+    return;
+  }
+
+  // Chart 1: Time-based metrics (ms/token)
+  metricsChartTime = new Chart(ctxTime, {
+    type: 'line',
+    data: {
+      labels,
+      datasets: [
+        {
+          label: 'Prompt Eval Time (ms/token)',
+          data: promptEvalTimes,
+          borderColor: 'rgb(255, 99, 132)',
+          backgroundColor: 'rgba(255, 99, 132, 0.1)',
+          yAxisID: 'y1',
+          tension: 0.1,
+          borderDash: [5, 5],
+          pointRadius: 0,
+          pointHoverRadius: 5,
+          pointHitRadius: 10,
+        },
+        {
+          label: 'Gen Eval Time (ms/token)',
+          data: genEvalTimes,
+          borderColor: 'rgb(54, 235, 162)',
+          backgroundColor: 'rgba(54, 235, 162, 0.1)',
+          yAxisID: 'y1',
+          tension: 0.1,
+          borderDash: [5, 5],
+          pointRadius: 0,
+          pointHoverRadius: 5,
+          pointHitRadius: 10,
+        },
+      ],
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      layout: { padding: { top: 4, bottom: 4, left: 4, right: 4 } },
+      onClick: (e, elements) => {
+        if (!elements.length) {
+          metricsChartTime.data.datasets.forEach((d) => (d.pointRadius = 0));
+          metricsChartTime.update();
+          return;
+        }
+        const datasetIndex = elements[0].datasetIndex;
+        const clickedDataset = metricsChartTime.data.datasets[datasetIndex];
+        if (clickedDataset) {
+          const currentlyHighlighted = metricsChartTime.data.datasets.find(
+            (d) => d.pointRadius === 5,
+          );
+          if (currentlyHighlighted !== clickedDataset) {
+            clickedDataset.pointRadius = 5;
+            if (currentlyHighlighted) currentlyHighlighted.pointRadius = 0;
+            metricsChartTime.update();
+          }
+        }
+      },
+      elements: { point: { hitRadius: 10 } },
+      plugins: {
+        title: { display: false },
+        legend: {
+          position: 'top',
+          labels: {
+            color: chartTextColor,
+            padding: 6,
+            font: { size: 11 },
+            usePointStyle: true,
+            pointStyleWidth: 8,
+            pointStyle: 'circle',
+          },
+        },
+        tooltip: {
+          enabled: true,
+          mode: 'index',
+          intersect: false,
+          callbacks: {
+            label: function (context) {
+              const label = context.dataset.label || '';
+              const value = context.parsed.y;
+              return `${label}: ${value}`;
+            },
+            labelColor: function (context) {
+              const color = context.dataset.borderColor;
+              return {
+                borderColor: color,
+                backgroundColor: color,
+                borderWidth: 0,
+              };
+            },
+          },
+        },
+      },
+      scales: {
+        y1: {
+          type: 'linear',
+          display: true,
+          position: 'left',
+          title: {
+            display: true,
+            text: 'Time (ms/token)',
+            color: chartTextColor,
+            font: { size: 10, weight: '500' },
+          },
+          ticks: { color: chartTextColor, font: { size: 10 }, maxTicksLimit: 4 },
+          grid: { color: chartGridColor },
+        },
+        x: {
+          type: 'category',
+          ticks: {
+            color: chartTextColor,
+            font: { size: 10 },
+            maxTicksLimit: 6,
+            callback: function (value, index, ticks) {
+              if (value === undefined || value === null) return '';
+              const date = new Date(value);
+              if (isNaN(date.getTime())) return '';
+              return date.toLocaleTimeString('en-US', {
+                hour12: false,
+                hour: '2-digit',
+                minute: '2-digit',
+                second: '2-digit',
+              });
+            },
+          },
+          grid: { color: chartGridColor, drawOnChartArea: false },
+        },
+      },
+    },
+  });
+
+  // Chart 2: Rate-based metrics (tokens/s, %)
+  metricsChartRate = new Chart(ctxRate, {
+    type: 'line',
+    data: {
+      labels,
+      datasets: [
+        {
+          label: 'Prompt Eval Rate (tok/s)',
+          data: promptEvalRates,
+          borderColor: 'rgb(255, 159, 64)',
+          backgroundColor: 'rgba(255, 159, 64, 0.1)',
+          yAxisID: 'y2',
+          tension: 0.1,
+          borderDash: [5, 5],
+          pointRadius: 0,
+          pointHoverRadius: 5,
+          pointHitRadius: 10,
+        },
+        {
+          label: 'Gen Rate (tok/s)',
+          data: genRates,
+          borderColor: 'rgb(54, 162, 235)',
+          backgroundColor: 'rgba(54, 162, 235, 0.1)',
+          yAxisID: 'y2',
+          tension: 0.1,
+          borderDash: [5, 5],
+          pointRadius: 0,
+          pointHoverRadius: 5,
+          pointHitRadius: 10,
+        },
+        {
+          label: 'Spec Acceptance (%)',
+          data: specAcceptanceRates,
+          borderColor: 'rgb(75, 192, 192)',
+          backgroundColor: 'rgba(75, 192, 192, 0.1)',
+          yAxisID: 'y2',
+          tension: 0.1,
+          borderDash: [5, 5],
+          pointRadius: 0,
+          pointHoverRadius: 5,
+          pointHitRadius: 10,
+        },
+        {
+          label: 'Spec Speedup (%)',
+          data: specSpeedups,
+          borderColor: 'rgb(153, 102, 255)',
+          backgroundColor: 'rgba(153, 102, 255, 0.1)',
+          yAxisID: 'y2',
+          tension: 0.1,
+          borderDash: [5, 5],
+          pointRadius: 0,
+          pointHoverRadius: 5,
+          pointHitRadius: 10,
+        },
+      ],
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      layout: { padding: { top: 4, bottom: 4, left: 4, right: 4 } },
+      onClick: (e, elements) => {
+        if (!elements.length) {
+          metricsChartRate.data.datasets.forEach((d) => (d.pointRadius = 0));
+          metricsChartRate.update();
+          return;
+        }
+        const datasetIndex = elements[0].datasetIndex;
+        const clickedDataset = metricsChartRate.data.datasets[datasetIndex];
+        if (clickedDataset) {
+          const currentlyHighlighted = metricsChartRate.data.datasets.find(
+            (d) => d.pointRadius === 5,
+          );
+          if (currentlyHighlighted !== clickedDataset) {
+            clickedDataset.pointRadius = 5;
+            if (currentlyHighlighted) currentlyHighlighted.pointRadius = 0;
+            metricsChartRate.update();
+          }
+        }
+      },
+      elements: { point: { hitRadius: 10 } },
+      plugins: {
+        title: { display: false },
+        legend: {
+          position: 'top',
+          labels: {
+            color: chartTextColor,
+            padding: 6,
+            font: { size: 11 },
+            usePointStyle: true,
+            pointStyleWidth: 8,
+            pointStyle: 'circle',
+          },
+        },
+        tooltip: {
+          enabled: true,
+          mode: 'index',
+          intersect: false,
+          callbacks: {
+            label: function (context) {
+              const label = context.dataset.label || '';
+              const value = context.parsed.y;
+              return `${label}: ${value}`;
+            },
+            labelColor: function (context) {
+              const color = context.dataset.borderColor;
+              return {
+                borderColor: color,
+                backgroundColor: color,
+                borderWidth: 0,
+              };
+            },
+          },
+        },
+      },
+      scales: {
+        y2: {
+          type: 'linear',
+          display: true,
+          position: 'right',
+          title: {
+            display: true,
+            text: 'Rate / %',
+            color: chartTextColor,
+            font: { size: 10, weight: '500' },
+          },
+          ticks: { color: chartTextColor, font: { size: 10 }, maxTicksLimit: 4 },
+          grid: { color: chartGridColor },
+          max: 300,
+        },
+        x: {
+          type: 'category',
+          ticks: {
+            color: chartTextColor,
+            font: { size: 10 },
+            maxTicksLimit: 6,
+            callback: function (value, index, ticks) {
+              if (value === undefined || value === null) return '';
+              const date = new Date(value);
+              if (isNaN(date.getTime())) return '';
+              return date.toLocaleTimeString('en-US', {
+                hour12: false,
+                hour: '2-digit',
+                minute: '2-digit',
+                second: '2-digit',
+              });
+            },
+          },
+          grid: { color: chartGridColor, drawOnChartArea: false },
+        },
+      },
+    },
+  });
+
+  metricsChart = { time: metricsChartTime, rate: metricsChartRate };
+}
+
+/**
+ * Re-render the chart from the current history, picking up the current
+ * theme CSS variables. Used when the theme changes.
+ */
+export function rechart() {
+  renderMetricsChartFromHistory();
+}
+
+/**
+ * Wire up model / time-range change listeners.
+ * Call once after the DOM is ready (from init.js).
+ */
+export function initPerformanceGraph() {
+  if (modelSelect) {
+    modelSelect.addEventListener('change', loadModelMetrics);
+  }
+  if (timeRangeSelect) {
+    timeRangeSelect.addEventListener('change', () => {
+      currentTimeRange = timeRangeSelect.value;
+      metricTimestamps = [];
+      metricPromptEvalTimes = [];
+      metricPromptEvalRates = [];
+      metricGenEvalTimes = [];
+      metricGenRates = [];
+      metricSpecAcceptanceRates = [];
+      metricSpecSpeedups = [];
+      lastMetricModel = '';
+      loadModelMetrics();
+    });
+  }
+}
+
+/**
+ * Stop auto-refresh and destroy charts. Called when the modal closes.
+ */
+export function cleanup() {
+  stopPerformanceGraphAutoRefresh();
+  destroyCharts();
+  metricTimestamps = [];
+  metricPromptEvalTimes = [];
+  metricPromptEvalRates = [];
+  metricGenEvalTimes = [];
+  metricGenRates = [];
+  metricSpecAcceptanceRates = [];
+  metricSpecSpeedups = [];
+  lastMetricModel = '';
+}

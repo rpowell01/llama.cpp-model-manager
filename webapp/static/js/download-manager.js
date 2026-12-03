@@ -1,6 +1,9 @@
 /**
- * Download management - model downloads, progress tracking, modals
+ * Download management - model downloads, progress tracking, modals (ES6 module)
  */
+
+import { he, safeId } from './core.js';
+import { refresh } from './model-manager.js';
 
 /**
  * Show download selection modal
