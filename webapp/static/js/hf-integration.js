@@ -19,7 +19,7 @@ if (hfModalCancel) {
  * @param {string} modelName - Model name
  * @param {string} repo - Hugging Face repo ID
  */
-function updateModelRepo(modelName, repo) {
+export function updateModelRepo(modelName, repo) {
   fetch('/api/update-model-repo', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -92,7 +92,7 @@ function showRepoSelectionModal(modelName, results) {
  * @param {Array} results - Search results
  * @returns {Object} Best repo candidate
  */
-function selectBestRepo(results) {
+export function selectBestRepo(results) {
   const reposMap = new Map();
   results.forEach(r => {
     if (!reposMap.has(r.repo)) {
@@ -140,4 +140,11 @@ async function autoSearchAndSelectRepo(modelName) {
     if (statusEl) statusEl.textContent = 'Auto-search failed: ' + err.message;
   }
 }
+
+// Attach to window for onclick handlers and external access
+window.updateModelRepo = updateModelRepo;
+window.selectBestRepo = selectBestRepo;
+window.autoSearchAndSelectRepo = autoSearchAndSelectRepo;
+window.showRepoSelectionModal = showRepoSelectionModal;
+
 

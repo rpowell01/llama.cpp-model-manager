@@ -57,7 +57,7 @@ async function validatePort(port) {
 /**
  * Open the Add Model modal dialog
  */
-function openAddModelModal() {
+export function openAddModelModal() {
   ModalManager.open('add-model-modal');
   computeAndSetPort();
 }
@@ -250,7 +250,7 @@ document.addEventListener('DOMContentLoaded', function () {
               try {
                 const portResp = await fetch('/api/next-port');
                 const portData = await portResp.json();
-                document.querySelector('input[name="port"]').value = portData.port;
+                document.queryester('input[name="port"]').value = portData.port;
               } catch (portErr) {
                 console.error('Failed to get next port:', portErr);
                 // Default to 11000 if fetch fails
@@ -301,3 +301,13 @@ document.addEventListener('DOMContentLoaded', function () {
       });
     }
   });
+});
+
+// Attach to window for onclick handlers and external access
+window.openAddModelModal = openAddModelModal;
+window.generateModelNameFromFilename = generateModelNameFromFilename;
+window.computeAndSetPort = computeAndSetPort;
+window.validatePort = validatePort;
+window.promptAddModel = promptAddModel;
+window.promptDeleteModel = promptDeleteModel;
+window.editPortInline = editPortInline;

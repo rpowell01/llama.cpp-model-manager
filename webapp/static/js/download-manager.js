@@ -477,3 +477,20 @@ function startProgressListener(model) {
     eventSource.close();
   };
 }
+
+// Attach functions to window for onclick handlers
+window.showDownloadModal = showDownloadModal;
+window._triggerDownload = _triggerDownload;
+window.downloadModel = downloadModel;
+window.downloadByFilename = downloadByFilename;
+window.retryDownload = retryDownload;
+window.resumeDownload = resumeDownload;
+window.downloadWithResume = downloadWithResume;
+window.showProgressBar = showProgressBar;
+window.startProgressListener = startProgressListener;
+window.downloadProgressState = downloadProgressState;
+window.INITIAL_CLEANUP_WAIT = INITIAL_CLEANUP_WAIT;
+window.COMPLETE_EXTRA_DELAY = COMPLETE_EXTRA_DELAY;
+window.ERROR_EXTRA_DELAY = ERROR_EXTRA_DELAY;
+window.REFRESH_DELAY_AFTER_COMPLETE = REFRESH_DELAY_AFTER_COMPLETE;
+}
