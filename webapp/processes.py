@@ -257,7 +257,7 @@ def get_server_host(platform: str = "auto") -> str:
         # never cache the result across calls (see _wsl_host_cache above).
         wsl_host = _get_wsl_host_ip()
         if wsl_host:
-            log.info(f"WSL+Windows detected: using host {wsl_host} for client connections")
+            log.debug(f"WSL+Windows detected: using host {wsl_host} for client connections")
             return wsl_host
         else:
             # Fallback: try 127.0.0.1 which may work if Windows has loopback enabled

@@ -59,6 +59,54 @@ MODEL_READY_TIMEOUT_SECONDS = 600.0
 # Global model registry instance
 _model_registry = None
 
+# Lock to prevent concurrent start requests for the same model
+_start_locks: dict[str, threading.Lock] = {}
+_start_locks_lock = threading.Lock()
+
+
+def _get_start_lock(model: str) -> threading.Lock:
+    """Get or create a lock for a specific model's start operation."""
+    with _start_locks_lock:
+        if model not in _start_locks:
+            _start_locks[model] = threading.Lock()
+        return _start_locks[model]
+
+
+def _cleanup_start_locks(registry) -> None:
+    """Remove start locks for models that no longer exist.
+    
+    Call periodically or after model deletion to prevent unbounded growth
+    of the _start_locks dictionary.
+    """
+    try:
+        existing_models = {m.name for m in registry.list_models()}
+    except Exception:
+        return  # If we can't get models, don't clean up
+    
+    with _start_locks_lock:
+        stale_models = set(_start_locks.keys()) - existing_models
+        for model in stale_models:
+            del _start_locks[model]
+
+
+class _StartLock:
+    """Context manager for model start lock."""
+    def __init__(self, model: str):
+        self.model = model
+        self.lock = _get_start_lock(model)
+        self.acquired = False
+    
+    def __enter__(self):
+        if not self.lock.acquire(blocking=False):
+            raise RuntimeError(f"Start operation already in progress for model '{self.model}'")
+        self.acquired = True
+        return self
+    
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        if self.acquired:
+            self.lock.release()
+        return False
+
 
 def get_model_registry() -> ModelRegistry:
     """Get or create the model registry instance."""
@@ -438,7 +486,7 @@ def api_start():
             "overthinking_penalty_cache": getattr(model_dict, 'overthinking_penalty_cache', None),
         }
 
-        # Check if already running
+        # Check if already running (outside lock - read-only)
         # Use the model's own platform selection (not the global config) to
         # resolve PIDs in the correct process namespace.
         model_platform = meta.get("llama_cpp_platform", "auto") or "auto"
@@ -454,28 +502,142 @@ def api_start():
                 pid = find_pid_by_port(port, model_platform)
                 if pid:
                     return jsonify({"status": "running", "pid": pid, "port": port})
-            # Port active but no PID found? Treat as running.
-            return jsonify({"status": "running", "pid": None, "port": port})
-
-        # Mark startup timestamp
-        with _start_timestamps_lock:
-            _start_timestamps[model] = time.time()
-
-        # Ensure slot_save_path directory exists if configured
-        slot_save_path = meta.get("slot_save_path", "")
-        if slot_save_path:
-            try:
-                slot_path = Path(slot_save_path)
-                slot_path.mkdir(parents=True, exist_ok=True)
-                log.info(f"Ensured slot_save_path directory exists: {slot_path}")
-            except Exception as e:
-                log.warning(f"Failed to create slot_save_path directory '{slot_save_path}': {e}")
-                add_log_entry(f"Warning: Could not create slot_save_path directory: {e}", "yellow")
-
-        # Build command
-        cmd = build_cmd(model, port, meta)
-        env = os.environ.copy()
+            # Port active but no PID found - verify model is actually loaded
+            from webapp.processes import _check_model_ready
+            if _check_model_ready(port, model):
+                return jsonify({"status": "running", "pid": None, "port": port})
+            else:
+                # Port occupied by stale process - clean it up (ownership-aware)
+                log.warning(f"Port {port} active but model '{model}' not loaded; cleaning up stale process")
+                # Inline cleanup: kill any process on this port unless owned by another model
+                try:
+                    targets = find_pids_by_port(port)
+                    for target_pid, target_platform in targets:
+                        # Check if this port is owned by another running model
+                        # Reuse the ownership check logic from _kill_port_listeners
+                        owned_by_other = False
+                        for other in registry.list_models():
+                            if other.name == model:
+                                continue
+                            other_port = int(other.port)
+                            if other_port == port:
+                                # Another model is configured for this port
+                                other_manager = get_proxy_manager(other.name)
+                                if other_manager and other_manager._pid and other_manager._process_alive():
+                                    owned_by_other = True
+                                    break
+                        if not owned_by_other:
+                            _kill_listener_process(target_pid, target_platform)
+                except Exception as e:
+                    log.warning(f"Could not clean up stale process on port {port}: {e}")
+                # Continue with startup after cleanup
         
+        # Acquire lock for the ENTIRE start process (prevents concurrent starts)
+        with _StartLock(model):
+            # Double-check inside lock (in case another request started the model)
+            active = check_port_active(port)
+            if active:
+                if is_wsl_windows_model:
+                    pid = _wsl_pids.get(model)
+                    if pid:
+                        return jsonify({"status": "running", "pid": pid, "port": port})
+                else:
+                    pid = find_pid_by_port(port, model_platform)
+                    if pid:
+                        return jsonify({"status": "running", "pid": pid, "port": port})
+                # Port active but no PID found - verify model is actually loaded
+                if _check_model_ready(port, model):
+                    return jsonify({"status": "running", "pid": None, "port": port})
+                else:
+                    # Port occupied by stale process - clean it up (ownership-aware)
+                    log.warning(f"Port {port} active but model '{model}' not loaded; cleaning up stale process")
+                    try:
+                        targets = find_pids_by_port(port)
+                        for target_pid, target_platform in targets:
+                            # Check if this port is owned by another running model
+                            owned_by_other = False
+                            for other in registry.list_models():
+                                if other.name == model:
+                                    continue
+                                other_port = int(other.port)
+                                if other_port == port:
+                                    other_manager = get_proxy_manager(other.name)
+                                    if other_manager and other_manager._pid and other_manager._process_alive():
+                                        owned_by_other = True
+                                        break
+                            if not owned_by_other:
+                                _kill_listener_process(target_pid, target_platform)
+                    except Exception as e:
+                        log.warning(f"Could not clean up stale process on port {port}: {e}")
+                    # Continue with startup after cleanup
+
+            # Mark startup timestamp
+            with _start_timestamps_lock:
+                _start_timestamps[model] = time.time()
+
+            # Ensure slot_save_path directory exists if configured
+            slot_save_path = meta.get("slot_save_path", "")
+            if slot_save_path:
+                try:
+                    slot_path = Path(slot_save_path)
+                    slot_path.mkdir(parents=True, exist_ok=True)
+                    log.info(f"Ensured slot_save_path directory exists: {slot_path}")
+                except Exception as e:
+                    log.warning(f"Failed to create slot_save_path directory '{slot_save_path}': {e}")
+                    add_log_entry(f"Warning: Could not create slot_save_path directory: {e}", "yellow")
+
+            # Build command
+            cmd = build_cmd(model, port, meta)
+            env = os.environ.copy()
+            
+            # Intel Vulkan ICD setup for Intel GPU with Vulkan backend
+            # Check if model uses Vulkan backend and Intel GPU is detected
+            model_backend = meta.get("llama_cpp_backend", "auto") or "auto"
+            if model_backend == "vulkan":
+                # Check if Intel GPU is detected in hardware info
+                hardware_info = _get_hardware_info()
+                if hardware_info.get("has_intel_gpu", False):
+                    # Get Intel Vulkan ICD path from _get_intel_env (which detects Intel Vulkan ICD)
+                    intel_env = _get_intel_env()
+                    if "VK_ICD_FILENAMES" in intel_env:
+                        env["VK_ICD_FILENAMES"] = intel_env["VK_ICD_FILENAMES"]
+                        log.info(f"Intel Vulkan ICD detected, setting VK_ICD_FILENAMES={intel_env['VK_ICD_FILENAMES']}")
+            
+            # WSL + Windows binary workaround: use wrapper batch file to ensure
+            # environment variables are properly set in Windows process context.
+            # build_cmd() already resolved the binary from the model's platform/backend,
+            # so prefer cmd[0] and only fall back to the global config.
+            llama_server = Path(cmd[0]) if cmd else None
+            if llama_server is None:
+                llama_server = config.LLAMA_SERVER
+            if llama_server is None:
+                llama_server = Path("/mnt/c/llama.cpp-sycl/bin/llama-server.exe")
+                log.warning(f"No binary determined by build_cmd; using fallback: {llama_server}")
+            
+            log.info(f"Debug: WSL={WSL}, llama_server={llama_server}, platform={model_platform}")
+            if WSL and str(llama_server).endswith('.exe'):
+                wrapper_path = BASE_DIR / "webapp" / "scripts" / "llama-server-wrapper.ps1"
+                if wrapper_path.exists():
+                    # Convert WSL path to Windows path for PowerShell (use forward slashes)
+                    wrapper_windows = str(wrapper_path).replace("/mnt/c/", "C:/").replace("/", "/")
+                    llama_server_windows = str(llama_server).replace("/mnt/c/", "C:/").replace("/", "/")
+                    # Build command with llama-server path as first argument to PowerShell script
+                    cmd_win = list(cmd)
+                    cmd_win[0] = llama_server_windows
+                    # Build the full command string for powershell.exe
+                    wrapper_cmd = f'powershell.exe -ExecutionPolicy Bypass -File "{wrapper_windows}" ' + ' '.join(cmd_win)
+                    cmd = wrapper_cmd
+                    log.info(f"Using wrapper PowerShell script for Windows binary: {wrapper_windows}")
+                    log.info(f"Full command: {wrapper_cmd}")
+            
+            # Ensure Intel GPU uses OpenCL backend (needed for some Intel GPUs)
+            # Set multiple environment variables to force OpenCL backend over Level Zero
+            # Use direct assignment (not setdefault) to override any existing values
+            env["ONEAPI_DEVICE_SELECTOR"] = "opencl:gpu"
+            env["SYCL_DEVICE_FILTER"] = "opencl:gpu"
+            # Disable Level Zero API in llama.cpp SYCL backend
+            env["GGML_SYCL_USE_LEVEL_ZERO_API"] = "0"
+            
         # Intel Vulkan ICD setup for Intel GPU with Vulkan backend
         # Check if model uses Vulkan backend and Intel GPU is detected
         model_backend = meta.get("llama_cpp_backend", "auto") or "auto"

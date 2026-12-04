@@ -3,7 +3,7 @@ import time
 import requests
 import logging
 from pathlib import Path
-from flask import Blueprint, render_template, jsonify, g, Response
+from flask import Blueprint, render_template, jsonify, g, Response, current_app
 from typing import Generator
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
@@ -436,7 +436,7 @@ def index():
                            statuses=statuses, 
                            host=DEFAULTS["host"], 
                            flask_port=FLASK_PORT, 
-                           cache_version="v2",
+                           cache_version=current_app.config.get("CACHE_VERSION", "2"),
                            hardware_info=hardware_info)
 
 

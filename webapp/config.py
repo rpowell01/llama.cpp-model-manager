@@ -884,14 +884,18 @@ else:
 # Config file for platform/backend directory mappings
 PLATFORM_BACKEND_CONFIG_FILE = BASE_DIR / "webapp" / "data" / ".llama-platform-config.json"
 
-# Default platform/backend combinations (6 total)
+# Default platform/backend combinations (10 total)
 PLATFORM_BACKEND_COMBINATIONS = [
     "windows-vulkan",
     "windows-sycl", 
     "windows-openvino",
+    "windows-cuda",
+    "windows-directml",
     "linux-vulkan",
     "linux-sycl",
     "linux-openvino",
+    "linux-cuda",
+    "linux-rocm",
 ]
 
 # Default empty configuration

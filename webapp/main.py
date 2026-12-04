@@ -111,6 +111,8 @@ def main() -> None:
     # Suppress Werkzeug access logs for frequent polling endpoints
     # (e.g., /api/status/<model> called every 2s during model startup)
     werkzeug_logger = logging.getLogger("werkzeug")
+    # Keep propagation enabled; the filter suppresses specific endpoints
+    # while letting other Werkzeug logs (errors, warnings) reach handlers
     
     class StatusEndpointFilter(logging.Filter):
         """Filter to suppress access logs for frequent polling endpoints."""
@@ -129,7 +131,11 @@ def main() -> None:
     werkzeug_logger.addFilter(StatusEndpointFilter())
     
     class SSELogHandler(logging.Handler):
-        """Custom logging handler that forwards logs to SSE clients."""
+        """Custom logging handler that forwards logs to SSE clients.
+        
+        Deduplication is handled by add_log_entry() which normalizes
+        messages (stripping model process timestamps) and maintains a cache.
+        """
         def emit(self, record):
             try:
                 msg = self.format(record)
@@ -152,6 +158,8 @@ def main() -> None:
         ]
     )
     log = logging.getLogger("llamaweb")
+    # Propagation enabled: logs flow to root handlers (file, stderr, SSE)
+    # Deduplication is handled by add_log_entry() to prevent duplicates
 
     cfg = Config()
 
@@ -173,7 +181,7 @@ def main() -> None:
     # Set app config for template variables
     app.config["SERVER_HOST"] = args.host if args.host != "0.0.0.0" else "127.0.0.1"
     app.config["FLASK_PORT"] = args.port
-    app.config["CACHE_VERSION"] = "1"
+    app.config["CACHE_VERSION"] = "2"
 
     # Register blueprints
     log.info("Registering blueprints...")

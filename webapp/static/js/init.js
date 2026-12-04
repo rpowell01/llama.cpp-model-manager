@@ -7,7 +7,7 @@ import { he, safeId } from './core.js';
 import { state } from './state.js';
 import { initPerformanceGraph, loadModelMetrics, cleanup as cleanupPerformanceGraph } from './performance-graph.js';
 import { ModalManager } from './chat.js';
-import { refresh, selectModel, getSelectedModelId } from './model-manager.js';
+import { refresh, selectModel, getSelectedModelId, closePanel } from './model-manager.js';
 import { TILE_SORT_ORDERS, renderTiles, updateTilePrefs, showPerformanceModal, lastTileRows, lastTileDlMap } from './ui-controls.js';
 import { openAddModelModal } from './add-model.js';
 import { updateModelRepo, selectBestRepo } from './hf-integration.js';
@@ -32,10 +32,11 @@ function init() {
    // Button event listeners (Refresh, Shutdown, Add Model, panel close)
    initButtonListeners();
 
-   // Modal initializations
-   initHfModal();
-   initChatModal();
-   initKiloConfigModal();
+    // Modal initializations
+    initHfModal();
+    initChatModal();
+    initKiloConfigModal();
+    initGlobalConfigModal();
 
    // Performance graph modal: wire up chart listeners and the toolbar button
    initPerformanceGraph();
@@ -420,6 +421,565 @@ function initKiloConfigModal() {
     });
   }
 }
+
+// ──────────────────────────────────────────────────────────────
+// Global Configuration Modal
+// ──────────────────────────────────────────────────────────────
+function openGlobalConfigModal() {
+  ModalManager.open('global-config-modal');
+}
+
+function initGlobalConfigModal() {
+  const closeBtn = document.getElementById('global-config-modal-close');
+  if (closeBtn) {
+    closeBtn.addEventListener('click', () => ModalManager.close('global-config-modal'));
+  }
+
+  const globalConfigBtn = document.getElementById('globalConfigBtn');
+  if (globalConfigBtn) {
+    globalConfigBtn.addEventListener('click', openGlobalConfigModal);
+  }
+
+  // Tab switching logic with proper styling
+  const tabButtons = document.querySelectorAll('.global-config-tab');
+  const tabContents = document.querySelectorAll('.global-config-tab-content');
+  
+  function activateTab(tabId) {
+    tabButtons.forEach(b => {
+      b.classList.remove('active');
+      b.style.background = 'var(--surface)';
+      b.style.color = 'var(--text)';
+      b.style.border = '1px solid var(--border)';
+    });
+    tabContents.forEach(c => c.style.display = 'none');
+    
+    const activeBtn = document.querySelector('.global-config-tab[data-tab="' + tabId + '"]');
+    if (activeBtn) {
+      activeBtn.classList.add('active');
+      activeBtn.style.background = 'var(--blue)';
+      activeBtn.style.color = '#fff';
+      activeBtn.style.border = 'none';
+    }
+    const content = document.getElementById('global-config-' + tabId);
+    if (content) content.style.display = 'block';
+  }
+  
+  tabButtons.forEach(btn => {
+    btn.addEventListener('click', () => {
+      const tabId = btn.dataset.tab;
+      activateTab(tabId);
+      loadTabContent(tabId);
+    });
+  });
+
+  // Load content for a specific tab
+  async function loadTabContent(tabId) {
+    if (tabId === 'platform-backend') {
+      await loadPlatformBackendTab();
+    } else if (tabId === 'metrics-export') {
+      await loadMetricsExportTab();
+    } else if (tabId === 'mnemonic-default') {
+      await loadMnemonicDefaultTab();
+    }
+  }
+
+  // Platform/Backend tab
+  async function loadPlatformBackendTab() {
+    // Load current versions
+    try {
+      const resp = await fetch('/api/current-versions');
+      const data = await resp.json();
+      if (data.llama?.tag) {
+        const el = document.getElementById('platform-backend-version-llama-tag');
+        if (el) el.textContent = data.llama.tag;
+      }
+      if (data.llama?.commit) {
+        const el = document.getElementById('platform-backend-version-llama-commit');
+        if (el) el.textContent = ' (' + data.llama.commit.substring(0, 8) + ')';
+      }
+      if (data.mnemonic?.version) {
+        const el = document.getElementById('platform-backend-version-mnemonic-ver');
+        if (el) el.textContent = data.mnemonic.version;
+      }
+      if (data.mnemonic?.commit) {
+        const el = document.getElementById('platform-backend-version-mnemonic-commit');
+        if (el) el.textContent = ' (' + data.mnemonic.commit.substring(0, 8) + ')';
+      }
+    } catch (e) {
+      console.error('Failed to load versions:', e);
+    }
+
+    // Load platform/backend config and populate global defaults
+    try {
+      const resp = await fetch('/api/platform-backend-config');
+      const config = await resp.json();
+      
+      // Populate global default dropdown
+      const globalDefaultSelect = document.getElementById('platform-backend-global-default-options');
+      if (globalDefaultSelect) {
+        const globalDefault = config.global_default || 'auto';
+        const combinations = [
+          'auto', 'linux:vulkan', 'linux:sycl', 'linux:openvino', 'linux:cuda', 'linux:rocm',
+          'windows:vulkan', 'windows:sycl', 'windows:openvino', 'windows:cuda', 'windows:directml'
+        ];
+        globalDefaultSelect.innerHTML = combinations.map(c => 
+          '<label style="display: flex; align-items: center; gap: 0.25rem; cursor: pointer;">' +
+          '<input type="radio" name="global_default" value="' + c + '" ' + (c === globalDefault ? 'checked' : '') + '>' +
+          '<span>' + c + '</span>' +
+          '</label>'
+        ).join('');
+      }
+
+      // Populate individual platform/backend fields
+      const fieldsContainer = document.getElementById('platform-backend-config-fields');
+      if (fieldsContainer) {
+        const platforms = ['linux', 'windows'];
+        const backends = ['vulkan', 'sycl', 'openvino', 'cuda', 'rocm', 'directml'];
+        let html = '<div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 0.75rem;">';
+        for (const platform of platforms) {
+          for (const backend of backends) {
+            const displayKey = platform + ':' + backend;
+            const configKey = platform + '-' + backend; // API uses hyphens
+            // Skip invalid combinations (cuda/rocm/directml only on linux/windows respectively)
+            if ((backend === 'cuda' || backend === 'rocm') && platform === 'windows') continue;
+            if (backend === 'directml' && platform === 'linux') continue;
+            
+            const value = config[configKey] || '';
+            const escapedValue = he(value);
+            html += '<div style="padding: 0.5rem; border: 1px solid var(--surface2); border-radius: 4px; background: var(--surface);">' +
+              '<label style="display: block; font-weight: 600; margin-bottom: 0.25rem; color: var(--text);">' + displayKey + '</label>' +
+              '<input type="text" name="pb-' + displayKey + '" value="' + escapedValue + '" placeholder="directory path" ' +
+              'style="width: 100%; padding: 0.4rem; border-radius: 4px; border: 1px solid var(--surface2); background: var(--surface); color: var(--text);">' +
+              '</div>';
+          }
+        }
+        html += '</div>';
+        fieldsContainer.innerHTML = html;
+      }
+    } catch (e) {
+      console.error('Failed to load platform/backend config:', e);
+    }
+  }
+
+  // Metrics Export tab
+  async function loadMetricsExportTab() {
+    try {
+      const resp = await fetch('/api/export-config');
+      const config = await resp.json();
+      const enabledEl = document.getElementById('export-config-enabled');
+      const intervalEl = document.getElementById('export-config-interval');
+      const modelsEl = document.getElementById('export-config-models');
+      if (enabledEl) enabledEl.checked = config.enabled || false;
+      if (intervalEl) intervalEl.value = config.interval_seconds || 60;
+      if (modelsEl) modelsEl.value = (config.models || []).join(', ');
+    } catch (e) {
+      console.error('Failed to load export config:', e);
+    }
+  }
+
+  // Mnemonic Default tab
+  async function loadMnemonicDefaultTab() {
+    try {
+      const resp = await fetch('/api/mnemonic-default-config-override');
+      const config = await resp.json();
+      // The tab content area should have a textarea or pre element for the JSON
+      const container = document.getElementById('global-config-mnemonic-default');
+      if (container) {
+        // Check if we already have a form, if not create one
+        if (!container.querySelector('#mnemonic-config-form')) {
+          const jsonText = he(JSON.stringify(config, null, 2));
+          container.innerHTML = 
+            '<form id="mnemonic-config-form" style="display: flex; flex-direction: column; gap: 1rem;">' +
+            '<textarea id="mnemonic-config-json" style="flex: 1; min-height: 300px; padding: 0.75rem; ' +
+            'border-radius: 4px; border: 1px solid var(--surface2); background: var(--surface); color: var(--text); ' +
+            'font-family: monospace; font-size: 0.85rem; resize: vertical;">' + 
+            jsonText + 
+            '</textarea>' +
+            '<div style="display: flex; gap: 0.5rem; justify-content: flex-end;">' +
+            '<button type="button" id="mnemonic-config-refresh" style="padding: 0.5rem 1rem; border: 1px solid var(--border); background: var(--bg-primary); color: var(--fg-primary); border-radius: 4px; cursor: pointer;">Refresh</button>' +
+            '<button type="submit" id="mnemonic-config-save" style="padding: 0.5rem 1rem; background: var(--blue); color: #fff; border: none; border-radius: 4px; cursor: pointer;">Save changes</button>' +
+            '</div>' +
+            '<div id="mnemonic-config-status" style="font-size: 0.85rem; min-height: 1.2rem;"></div>' +
+            '</form>';
+        } else {
+          const textarea = container.querySelector('#mnemonic-config-json');
+          if (textarea) textarea.value = JSON.stringify(config, null, 2);
+        }
+      }
+    } catch (e) {
+      console.error('Failed to load mnemonic default config:', e);
+    }
+  }
+
+  // Form submit handlers
+  // Platform/Backend config form
+  const pbForm = document.getElementById('platform-backend-config-form');
+  if (pbForm) {
+    pbForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const statusEl = document.getElementById('platform-backend-config-status');
+      const submitBtn = document.getElementById('platform-backend-config-save');
+      const originalText = submitBtn?.textContent;
+      
+      const formData = new FormData(pbForm);
+      const data = {};
+      
+      // Global default
+      const globalDefault = formData.get('global_default');
+      if (globalDefault) data.global_default = globalDefault;
+      
+      // Individual fields - convert colon to hyphen for API
+      for (const [key, value] of formData.entries()) {
+        if (key.startsWith('pb-')) {
+          data[key.substring(3).replace(':', '-')] = value;
+        }
+      }
+      
+      if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = 'Saving...'; }
+      try {
+        const resp = await fetch('/api/platform-backend-config', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(data)
+        });
+        const result = await resp.json();
+        if (result.error) {
+          if (statusEl) { statusEl.textContent = 'Error: ' + result.error; statusEl.style.color = 'var(--red)'; }
+        } else {
+          if (statusEl) { statusEl.textContent = 'Saved successfully'; statusEl.style.color = 'var(--green)'; }
+          setTimeout(() => { if (statusEl) statusEl.textContent = ''; }, 3000);
+        }
+      } catch (e) {
+        if (statusEl) { statusEl.textContent = 'Error: ' + e; statusEl.style.color = 'var(--red)'; }
+      } finally {
+        if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = originalText; }
+      }
+    });
+  }
+
+  // Platform/Backend refresh button
+  const pbRefresh = document.getElementById('platform-backend-config-refresh');
+  if (pbRefresh) {
+    pbRefresh.addEventListener('click', loadPlatformBackendTab);
+  }
+
+  // Metrics Export form
+  const exportForm = document.getElementById('export-config-form');
+  if (exportForm) {
+    exportForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const statusEl = document.getElementById('export-config-status');
+      const submitBtn = document.getElementById('export-config-save');
+      const originalText = submitBtn?.textContent;
+      
+      const enabled = document.getElementById('export-config-enabled')?.checked || false;
+      const interval = parseInt(document.getElementById('export-config-interval')?.value || '60', 10);
+      const modelsStr = document.getElementById('export-config-models')?.value || '';
+      const models = modelsStr.split(',').map(s => s.trim()).filter(s => s);
+      
+      if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = 'Saving...'; }
+      try {
+        const resp = await fetch('/api/export-config', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ enabled, interval_seconds: interval, models })
+        });
+        const result = await resp.json();
+        if (result.error) {
+          if (statusEl) { statusEl.textContent = 'Error: ' + result.error; statusEl.style.color = 'var(--red)'; }
+        } else {
+          if (statusEl) { statusEl.textContent = 'Saved successfully'; statusEl.style.color = 'var(--green)'; }
+          setTimeout(() => { if (statusEl) statusEl.textContent = ''; }, 3000);
+        }
+      } catch (e) {
+        if (statusEl) { statusEl.textContent = 'Error: ' + e; statusEl.style.color = 'var(--red)'; }
+      } finally {
+        if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = originalText; }
+      }
+    });
+  }
+
+  // Export refresh button
+  const exportRefresh = document.getElementById('export-config-refresh');
+  if (exportRefresh) {
+    exportRefresh.addEventListener('click', loadMetricsExportTab);
+  }
+
+  // Mnemonic Default form (event delegation since form is created dynamically)
+  const mnemonicContainer = document.getElementById('global-config-mnemonic-default');
+  if (mnemonicContainer) {
+    mnemonicContainer.addEventListener('submit', async (e) => {
+      if (e.target.id !== 'mnemonic-config-form') return;
+      e.preventDefault();
+      const statusEl = document.getElementById('mnemonic-config-status');
+      const submitBtn = document.getElementById('mnemonic-config-save');
+      const originalText = submitBtn?.textContent;
+      
+      const textarea = document.getElementById('mnemonic-config-json');
+      let config;
+      try {
+        config = JSON.parse(textarea?.value || '{}');
+      } catch (parseErr) {
+        if (statusEl) { statusEl.textContent = 'Invalid JSON: ' + parseErr.message; statusEl.style.color = 'var(--red)'; }
+        return;
+      }
+      
+      if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = 'Saving...'; }
+      try {
+        const resp = await fetch('/api/mnemonic-default-config-override', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(config)
+        });
+        const result = await resp.json();
+        if (result.error) {
+          if (statusEl) { statusEl.textContent = 'Error: ' + result.error; statusEl.style.color = 'var(--red)'; }
+        } else {
+          if (statusEl) { statusEl.textContent = 'Saved successfully'; statusEl.style.color = 'var(--green)'; }
+          setTimeout(() => { if (statusEl) statusEl.textContent = ''; }, 3000);
+        }
+      } catch (e) {
+        if (statusEl) { statusEl.textContent = 'Error: ' + e; statusEl.style.color = 'var(--red)'; }
+      } finally {
+        if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = originalText; }
+      }
+    });
+    
+    // Mnemonic refresh button (event delegation)
+    mnemonicContainer.addEventListener('click', async (e) => {
+      if (e.target.id === 'mnemonic-config-refresh') {
+        await loadMnemonicDefaultTab();
+      }
+    });
+  }
+
+  // llama.cpp Backend Updater
+  const pbUpdateBtn = document.getElementById('platform-backend-update-btn');
+  const pbUpdateStatus = document.getElementById('platform-backend-update-status');
+  const pbUpdateProgressWrap = document.getElementById('platform-backend-update-progress-wrap');
+  const pbUpdateProgressBar = document.getElementById('platform-backend-update-progress-bar');
+  const pbUpdateTag = document.getElementById('platform-backend-update-tag');
+
+  if (pbUpdateBtn) {
+    pbUpdateBtn.addEventListener('click', async () => {
+      if (pbUpdateStatus) { pbUpdateStatus.textContent = 'Checking for updates...'; pbUpdateStatus.style.color = 'var(--text2)'; }
+      if (pbUpdateProgressWrap) pbUpdateProgressWrap.style.display = 'block';
+      if (pbUpdateProgressBar) pbUpdateProgressBar.style.width = '10%';
+      
+      try {
+        const resp = await fetch('/api/llama-update-backends', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ release_tag: null })
+        });
+        const text = await resp.text();
+        let data;
+        try {
+          data = JSON.parse(text);
+        } catch {
+          if (pbUpdateStatus) { 
+            pbUpdateStatus.textContent = 'Error: Server returned HTML (status ' + resp.status + ')'; 
+            pbUpdateStatus.style.color = 'var(--red)'; 
+          }
+          console.error('Non-JSON response:', text.substring(0, 500));
+          return;
+        }
+        if (resp.ok) {
+          if (pbUpdateStatus) { pbUpdateStatus.textContent = 'Update started'; pbUpdateStatus.style.color = 'var(--green)'; }
+          pollLlamaUpdateStatus();
+        } else {
+          if (pbUpdateStatus) { pbUpdateStatus.textContent = 'Error: ' + (data.error || 'Update failed'); pbUpdateStatus.style.color = 'var(--red)'; }
+        }
+      } catch (e) {
+        if (pbUpdateStatus) { pbUpdateStatus.textContent = 'Error: ' + e; pbUpdateStatus.style.color = 'var(--red)'; }
+      } finally {
+        // Don't hide progress wrap yet - wait for polling to complete
+      }
+    });
+  }
+
+  // Poll llama.cpp backend update status
+  function pollLlamaUpdateStatus() {
+    const checkStatus = async () => {
+      try {
+        const resp = await fetch('/api/llama-update-status');
+        const statusData = await resp.json();
+        
+        if (pbUpdateProgressBar) pbUpdateProgressBar.style.width = (statusData.progress || 0) + '%';
+        if (statusData.message && pbUpdateStatus) {
+          pbUpdateStatus.textContent = statusData.message;
+        }
+        
+        if (statusData.running) {
+          setTimeout(checkStatus, 2000);
+        } else {
+          if (pbUpdateProgressWrap) pbUpdateProgressWrap.style.display = 'none';
+          if (statusData.result?.success) {
+            if (pbUpdateStatus) { 
+              pbUpdateStatus.textContent = 'Backend update completed!'; 
+              pbUpdateStatus.style.color = 'var(--green)'; 
+            }
+            if (pbUpdateTag && statusData.result?.tag) {
+              pbUpdateTag.textContent = 'Updated to: ' + statusData.result.tag;
+            }
+          } else {
+            if (pbUpdateStatus) { 
+              pbUpdateStatus.textContent = 'Update failed: ' + (statusData.result?.errors?.[0] || 'Unknown error'); 
+              pbUpdateStatus.style.color = 'var(--red)'; 
+            }
+          }
+        }
+      } catch (e) {
+        if (pbUpdateStatus) { pbUpdateStatus.textContent = 'Error polling status: ' + e; pbUpdateStatus.style.color = 'var(--red)'; }
+      }
+    };
+    checkStatus();
+  }
+
+  // Mnemonic Proxy Version Check
+  const mpCheckBtn = document.getElementById('mnemonic-proxy-check-btn');
+  const mpUpdateStatus = document.getElementById('mnemonic-proxy-update-status');
+  const mpUpdateProgressWrap = document.getElementById('mnemonic-proxy-update-progress-wrap');
+  const mpUpdateProgressBar = document.getElementById('mnemonic-proxy-update-progress-bar');
+  const mpUpdateTag = document.getElementById('mnemonic-proxy-update-tag');
+
+  if (mpCheckBtn) {
+    mpCheckBtn.addEventListener('click', async () => {
+      if (mpUpdateStatus) { mpUpdateStatus.textContent = 'Checking latest version...'; mpUpdateStatus.style.color = 'var(--text2)'; }
+      if (mpUpdateProgressWrap) mpUpdateProgressWrap.style.display = 'block';
+      if (mpUpdateProgressBar) mpUpdateProgressBar.style.width = '50%';
+      
+      try {
+        const resp = await fetch('/api/mnemonic-latest-release');
+        const text = await resp.text();
+        let data;
+        try {
+          data = JSON.parse(text);
+        } catch {
+          if (mpUpdateStatus) { 
+            mpUpdateStatus.textContent = 'Error: Server returned HTML (status ' + resp.status + ')'; 
+            mpUpdateStatus.style.color = 'var(--red)'; 
+          }
+          console.error('Non-JSON response:', text.substring(0, 500));
+          return;
+        }
+        if (data.tag) {
+          if (mpUpdateTag) mpUpdateTag.textContent = 'Latest: ' + data.tag;
+          const currentEl = document.getElementById('platform-backend-version-mnemonic-ver');
+          if (currentEl && currentEl.textContent && currentEl.textContent !== '—') {
+            if (mpUpdateStatus) { mpUpdateStatus.textContent = 'Current: ' + currentEl.textContent; mpUpdateStatus.style.color = 'var(--text2)'; }
+          } else {
+            if (mpUpdateStatus) { mpUpdateStatus.textContent = 'Latest version fetched'; mpUpdateStatus.style.color = 'var(--green)'; }
+          }
+        } else if (data.error) {
+          if (mpUpdateStatus) { mpUpdateStatus.textContent = 'Error: ' + data.error; mpUpdateStatus.style.color = 'var(--red)'; }
+        } else {
+          if (mpUpdateStatus) { mpUpdateStatus.textContent = 'Failed to check version'; mpUpdateStatus.style.color = 'var(--red)'; }
+        }
+      } catch (e) {
+        if (mpUpdateStatus) { mpUpdateStatus.textContent = 'Error: ' + e; mpUpdateStatus.style.color = 'var(--red)'; }
+      } finally {
+        if (mpUpdateProgressWrap) mpUpdateProgressWrap.style.display = 'none';
+      }
+    });
+  }
+
+  // Mnemonic Proxy Update
+  const mpUpdateBtn = document.getElementById('mnemonic-proxy-update-btn');
+  if (mpUpdateBtn) {
+    mpUpdateBtn.addEventListener('click', async () => {
+      if (mpUpdateStatus) { mpUpdateStatus.textContent = 'Starting update...'; mpUpdateStatus.style.color = 'var(--text2)'; }
+      if (mpUpdateProgressWrap) mpUpdateProgressWrap.style.display = 'block';
+      if (mpUpdateProgressBar) mpUpdateProgressBar.style.width = '10%';
+      
+      try {
+        const resp = await fetch('/api/mnemonic-update', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ release_tag: null })
+        });
+        const text = await resp.text();
+        let data;
+        try {
+          data = JSON.parse(text);
+        } catch {
+          // Response is not JSON - likely HTML error page
+          if (mpUpdateStatus) { 
+            mpUpdateStatus.textContent = 'Error: Server returned HTML (status ' + resp.status + '). Check if endpoint exists.'; 
+            mpUpdateStatus.style.color = 'var(--red)'; 
+          }
+          console.error('Non-JSON response:', text.substring(0, 500));
+          return;
+        }
+        if (resp.ok) {
+          if (mpUpdateStatus) { mpUpdateStatus.textContent = 'Update started'; mpUpdateStatus.style.color = 'var(--green)'; }
+          // Poll for update completion
+          pollMnemonicUpdateStatus();
+        } else {
+          if (mpUpdateStatus) { mpUpdateStatus.textContent = 'Error: ' + (data.error || 'Update failed'); mpUpdateStatus.style.color = 'var(--red)'; }
+        }
+      } catch (e) {
+        if (mpUpdateStatus) { mpUpdateStatus.textContent = 'Error: ' + e; mpUpdateStatus.style.color = 'var(--red)'; }
+      } finally {
+        // Don't hide progress wrap yet - wait for polling to complete
+      }
+    });
+  }
+
+  // Poll mnemonic update status
+  function pollMnemonicUpdateStatus() {
+    const checkStatus = async () => {
+      try {
+        const resp = await fetch('/api/mnemonic-update-status');
+        const statusData = await resp.json();
+        
+        if (mpUpdateProgressBar) mpUpdateProgressBar.style.width = (statusData.progress || 0) + '%';
+        if (statusData.message && mpUpdateStatus) {
+          mpUpdateStatus.textContent = statusData.message;
+        }
+        
+        if (statusData.running) {
+          // Still running, check again in 2 seconds
+          setTimeout(checkStatus, 2000);
+        } else {
+          // Update completed
+          if (mpUpdateProgressWrap) mpUpdateProgressWrap.style.display = 'none';
+          if (statusData.result?.success) {
+            if (mpUpdateStatus) { 
+              mpUpdateStatus.textContent = 'Update completed successfully!'; 
+              mpUpdateStatus.style.color = 'var(--green)'; 
+            }
+            // Fetch latest version to show new version
+            try {
+              const verResp = await fetch('/api/mnemonic-latest-release');
+              const verData = await verResp.json();
+              if (verData.tag && mpUpdateTag) {
+                mpUpdateTag.textContent = 'Updated to: ' + verData.tag;
+              }
+            } catch {}
+          } else {
+            if (mpUpdateStatus) { 
+              mpUpdateStatus.textContent = 'Update failed: ' + (statusData.result?.errors?.[0] || 'Unknown error'); 
+              mpUpdateStatus.style.color = 'var(--red)'; 
+            }
+          }
+        }
+      } catch (e) {
+        if (mpUpdateStatus) { mpUpdateStatus.textContent = 'Error polling status: ' + e; mpUpdateStatus.style.color = 'var(--red)'; }
+      }
+    };
+    checkStatus();
+  }
+
+  // Load initial tab content (Metrics Export is default active)
+  loadTabContent('metrics-export');
+
+  ModalManager.register('global-config-modal', () => {
+    // Cleanup handler for when modal closes
+  });
+}
+
+window.openGlobalConfigModal = openGlobalConfigModal;
 
 // ──────────────────────────────────────────────────────────────
 // Restore Chat Inputs

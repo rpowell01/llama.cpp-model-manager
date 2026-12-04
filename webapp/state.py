@@ -29,6 +29,11 @@ _start_timestamps_lock = threading.Lock()
 _log_buffer: deque = deque(maxlen=5000)
 _log_buffer_lock = threading.Lock()
 
+# Deduplication: track recent log entries to prevent duplicates
+# Key: message_hash, Value: last_seen_timestamp (float)
+_log_dedup_cache: dict = {}
+_log_dedup_lock = threading.Lock()
+
 # SSE client connections for log streaming
 _sse_clients: list = []
 _sse_clients_lock = threading.Lock()
@@ -44,8 +49,34 @@ def log_event(action: str, model: str, port: int | str, pid: int | str | None, s
 
 
 def add_log_entry(message: str, color: str = "inherit") -> None:
-    """Add a log entry to the buffer and notify SSE clients."""
+    """Add a log entry to the buffer and notify SSE clients.
+    
+    Deduplicates identical messages within a 5-second window to prevent
+    duplicate log entries from logger propagation or multiple handlers.
+    Normalizes messages by stripping model process timestamps (e.g., "0.34.971.838")
+    so that semantically identical messages are deduplicated.
+    """
     ts = time.strftime("%H:%M:%S", time.localtime())
+    # Normalize message for deduplication: strip model process timestamps like "0.34.971.838"
+    import re
+    normalized_message = re.sub(r'\b\d+\.\d+\.\d+\.\d+\b', '<timestamp>', message)
+    # Create a dedup key from normalized message hash
+    import hashlib
+    msg_hash = hashlib.md5(normalized_message.encode()).hexdigest()[:16]
+    now = time.time()
+    
+    # Check if this message was already logged recently (within 5 seconds)
+    with _log_dedup_lock:
+        last_seen = _log_dedup_cache.get(msg_hash, 0)
+        if now - last_seen < 5.0:
+            return  # Skip duplicate
+        _log_dedup_cache[msg_hash] = now
+        # Clean up old entries (keep only last 30 seconds)
+        cutoff = now - 30.0
+        keys_to_remove = [k for k, v in _log_dedup_cache.items() if v < cutoff]
+        for k in keys_to_remove:
+            del _log_dedup_cache[k]
+    
     entry = {"timestamp": ts, "message": message, "color": color}
     
     with _log_buffer_lock:

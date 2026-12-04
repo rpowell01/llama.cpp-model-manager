@@ -2,6 +2,8 @@
  * Kilo Code integration - provider configuration
  */
 
+import { state } from './state.js';
+
 /**
  * Generate Kilo Code provider configuration
  * @param {Object} modelData - Model data
@@ -18,7 +20,7 @@ function generateKiloCodeConfig(modelData, modelName) {
     .replace(/[^A-Za-z0-9_]/g, ''); // remove any other special chars
   
   const npm = '@ai-sdk/openai-compatible';
-  const baseURL = `http://${HOST}:${modelData.port || 8080}/v1`;
+  const baseURL = `http://${state.HOST}:${modelData.port || 8080}/v1`;
 
   // Use actual context length from model data
   const context = modelData.ctx_size || 16384;
@@ -106,10 +108,10 @@ function generateKiloCodeConfig(modelData, modelName) {
 }
 /**
  * Open Kilo Code config modal
- * @param {Object} modelData - Model data
- * @param {string} modelName - Model name
+ * @param {Object|string} modelDataOrName - Model data object, or just model name string
+ * @param {string} [modelName] - Model name (required if first arg is model data)
  */
-function openKiloCodeModal(modelData, modelName) {
+function openKiloCodeModal(modelDataOrName, modelName) {
   const modal = document.getElementById('kilo-config-modal');
   const contentEl = document.getElementById('kilo-config-content');
   const statusEl = document.getElementById('kilo-config-status');
@@ -118,7 +120,28 @@ function openKiloCodeModal(modelData, modelName) {
     return;
   }
   try {
-    const config = generateKiloCodeConfig(modelData, modelName);
+    // Handle both calling conventions:
+    // 1. openKiloCodeModal(modelName) - called from tile button with just model name
+    // 2. openKiloCodeModal(modelData, modelName) - called from properties panel with full data
+    let modelData;
+    let resolvedModelName;
+    
+    if (typeof modelDataOrName === 'string') {
+      // Called with just model name - look up data from state
+      resolvedModelName = modelDataOrName;
+      modelData = state.currentModelRows?.find(r => r.model === resolvedModelName);
+      if (!modelData) {
+        console.warn('Model data not found for:', resolvedModelName);
+        // Create minimal model data with just port
+        modelData = { port: 8080 };
+      }
+    } else {
+      // Called with modelData and modelName
+      modelData = modelDataOrName;
+      resolvedModelName = modelName;
+    }
+    
+    const config = generateKiloCodeConfig(modelData, resolvedModelName);
     const jsonStr = JSON.stringify(config, null, 2);
     contentEl.textContent = jsonStr;
     statusEl.textContent = '';
@@ -183,3 +206,5 @@ function openKiloCodeModal(modelData, modelName) {
       }
     });
    }
+
+window.openKiloCodeModal = openKiloCodeModal;

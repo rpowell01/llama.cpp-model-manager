@@ -20,6 +20,7 @@ from typing import Optional
 from webapp.models import get_models, load_models_cache
 from webapp.routes.status import get_status_registry
 from webapp.processes import check_port_active, _check_model_ready
+from webapp.routes.lifecycle import _cleanup_start_locks
 
 from webapp.config import (
     METRICS_EXPORT_ENABLED,
@@ -145,6 +146,9 @@ class Scheduler:
         with self.app.app_context():
             # Get model registry
             registry = get_status_registry()
+
+            # Clean up stale start locks periodically
+            _cleanup_start_locks(registry)
 
             # Get all models
             models = get_models()

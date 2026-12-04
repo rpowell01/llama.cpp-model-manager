@@ -2,8 +2,9 @@
  * Download management - model downloads, progress tracking, modals (ES6 module)
  */
 
-import { he, safeId } from './core.js';
+import { he, safeId, logHtml } from './core.js';
 import { refresh } from './model-manager.js';
+import { state } from './state.js';
 
 /**
  * Show download selection modal
@@ -242,7 +243,7 @@ async function downloadByFilename(model, filename, force = false) {
       showDownloadModal(model, data.results, force);
     }
   } catch (err) {
-    log('<b>Error:</b> ' + err, 'red');
+    logHtml('<b>Error:</b> ' + err, 'red');
   }
 }
 
@@ -351,7 +352,7 @@ function showProgressBar(model, expectedSize) {
   console.log('showProgressBar called for:', model, 'size:', expectedSize);
 
   // Initialize progress state for this model
-  downloadProgressState[model] = {
+  state.downloadProgressState[model] = {
     status: 'downloading',
     progress: 0,
     downloaded: 0,
@@ -383,24 +384,24 @@ function startProgressListener(model) {
       const speed = data.speed_mbps || 0;
 
       // Initialize or update the stored state for persistence across refreshes
-      if (!downloadProgressState[model]) {
-        downloadProgressState[model] = { status: 'downloading', progress: 0, downloaded: 0, size: 0, speed_mbps: 0 };
+      if (!state.downloadProgressState[model]) {
+        state.downloadProgressState[model] = { status: 'downloading', progress: 0, downloaded: 0, size: 0, speed_mbps: 0 };
       }
       // Keep status as 'downloading' if the download is still in progress (resumed, error, etc.)
       // Only change to 'complete' or 'error' when truly finished
       const isActiveStatus = ['downloading', 'resumed', 'error', 'starting'].includes(data.status);
-      downloadProgressState[model].status = isActiveStatus ? 'downloading' : (data.status || 'downloading');
-      downloadProgressState[model].progress = progress;
-      downloadProgressState[model].downloaded = downloaded;
-      downloadProgressState[model].size = size;
-      downloadProgressState[model].speed_mbps = speed;
+      state.downloadProgressState[model].status = isActiveStatus ? 'downloading' : (data.status || 'downloading');
+      state.downloadProgressState[model].progress = progress;
+      state.downloadProgressState[model].downloaded = downloaded;
+      state.downloadProgressState[model].size = size;
+      state.downloadProgressState[model].speed_mbps = speed;
       // Sanitize details to prevent XSS
       const detailsText = data.status === 'error'
         ? 'Error: ' + (data.error || 'Unknown error')
         : data.status === 'complete'
           ? 'Complete!'
           : (speed ? speed.toFixed(1) + ' MB/s' + ' · ' : '');
-      downloadProgressState[model].details = detailsText.replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      state.downloadProgressState[model].details = detailsText.replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
       // Update state for tile rendering (refresh() will update the DOM)
       // This avoids race conditions between SSE updates and tile re-rendering
@@ -446,7 +447,7 @@ function startProgressListener(model) {
 
       if (data.status === 'complete' || data.status === 'error') {
         // Update state to reflect final status
-        downloadProgressState[model].status = data.status;
+        state.downloadProgressState[model].status = data.status;
 
         // Remove progress bar from DOM immediately
         const container = document.getElementById('progress-' + safeModelId);
@@ -460,7 +461,7 @@ function startProgressListener(model) {
         // Schedule state cleanup after additional delay based on status
         const cleanupDelay = INITIAL_CLEANUP_WAIT + (data.status === 'complete' ? COMPLETE_EXTRA_DELAY : ERROR_EXTRA_DELAY);
         setTimeout(() => {
-          delete downloadProgressState[model];
+          delete state.downloadProgressState[model];
         }, cleanupDelay);
       }
     } catch (err) {
@@ -472,7 +473,7 @@ function startProgressListener(model) {
     console.log('SSE closed for', model, e);
     // Clean up state after appropriate delay to allow UI to stabilize
     setTimeout(() => {
-      delete downloadProgressState[model];
+      delete state.downloadProgressState[model];
     }, ERROR_EXTRA_DELAY);
     eventSource.close();
   };
@@ -488,9 +489,8 @@ window.resumeDownload = resumeDownload;
 window.downloadWithResume = downloadWithResume;
 window.showProgressBar = showProgressBar;
 window.startProgressListener = startProgressListener;
-window.downloadProgressState = downloadProgressState;
+window.downloadProgressState = state.downloadProgressState;
 window.INITIAL_CLEANUP_WAIT = INITIAL_CLEANUP_WAIT;
 window.COMPLETE_EXTRA_DELAY = COMPLETE_EXTRA_DELAY;
 window.ERROR_EXTRA_DELAY = ERROR_EXTRA_DELAY;
 window.REFRESH_DELAY_AFTER_COMPLETE = REFRESH_DELAY_AFTER_COMPLETE;
-}

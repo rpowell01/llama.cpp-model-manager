@@ -2,8 +2,10 @@
  * UI rendering - tiles and panels (ES6 module)
  */
 
-import { he, safeId } from './core.js';
+import { he, safeId, jsEscape, portUrl, fmtGb, logHtml } from './core.js';
 import { ModalManager } from './chat.js';
+import { normalizeModelName, getSpecDraftModels } from './model-manager.js';
+import { state } from './state.js';
 
 /**
  * Tile display preferences.
@@ -481,7 +483,6 @@ export function renderTiles(rows, dlMap, query) {
   updateHiddenModelCount();
 
   // Deduplicate: keep the first occurrence of each normalized model name
-  // normalizeModelName is provided by model-manager.js (loaded before ui-controls.js)
   const seen = new Set();
   const deduplicated = [];
   for (const r of rows) {
@@ -564,12 +565,12 @@ export function renderTiles(rows, dlMap, query) {
       let dlProgress = apiProgress && apiProgress.status ? apiProgress : {};
       // Prefer client-side progress state for any active or recent download status
       if (
-        downloadProgressState[r.model] &&
+        state.downloadProgressState[r.model] &&
         ["downloading", "complete", "error"].includes(
-          downloadProgressState[r.model].status,
+          state.downloadProgressState[r.model].status,
         )
       ) {
-        dlProgress = downloadProgressState[r.model];
+        dlProgress = state.downloadProgressState[r.model];
       }
 
       // Use dlProgress (which includes client-side state) for button display
@@ -671,7 +672,7 @@ export function renderTiles(rows, dlMap, query) {
           <button class="add" onclick="downloadModel('${jsEscape(r.model)}', true, '${jsEscape(r.repo || '')}')">\u2795 Add Variant</button>
           <button class="del" onclick="promptDeleteModel('${jsEscape(r.model)}')">\u274C Delete</button>
           ${r.mnemonic_proxy && r.mnemonic_proxy.enabled ? 
-            '<button class="agent-config" onclick="event.stopPropagation(); openAgentConfigModal(\'' + jsEscape(r.model) + '\')" title="Generate agent config for this model">🤖 Config</button>' : ''}
+            '<button class="agent-config" onclick="event.stopPropagation(); openKiloCodeModal(\'' + jsEscape(r.model) + '\')" title="Generate agent config for this model">🤖 Config</button>' : ''}
         </div>`;
 
       const section1 = `
@@ -3578,7 +3579,7 @@ async function showMetricsTooltip(tile, modelName, port) {
     // Stop polling if the model is no longer present/running (e.g. removed from
     // models.json or stopped). Otherwise we keep hammering a dead port and spam
     // the console with net::ERR_CONNECTION_REFUSED.
-    const stillRunning = currentModelRows?.some(
+    const stillRunning = state.currentModelRows?.some(
       (r) => r.port === metricsTooltipContext.port && (r.status || "").startsWith("running")
     );
     if (!stillRunning) {
@@ -3690,7 +3691,7 @@ function populatePerformanceModelDropdown(modelSelect, preSelectModel) {
 
   modelSelect.innerHTML = '<option value="">Select a model</option>';
 
-  const modelRows = currentModelRows || [];
+  const modelRows = state.currentModelRows || [];
   const models = modelRows.filter(r => !r.speculative_decoding_model);
 
   const runningModels = models.filter(r => r.status && r.status.startsWith("running"));
@@ -4770,4 +4771,6 @@ function setupHideModelListeners() {
 }
  
 window.showProxyMetrics = showProxyMetrics;
+window.toggleProxy = toggleProxy;
+window.renderPanelProperties = renderPanelProperties;
 window.setupHideModelListeners = setupHideModelListeners;

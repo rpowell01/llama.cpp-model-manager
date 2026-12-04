@@ -16,14 +16,45 @@ export const state = {
   HOST,
   FLAVOR,
   CACHE_VERSION,
+  // Model data
   selectedModel: null,
-  currentModelRows: [], // Cache of model data from latest refresh
-  autoSearchAttempted: new Set(), // Track auto-search attempts per model (web-iet)
-  startingIntervals: {}, // Track auto-refresh intervals for models in 'starting' state (web-rev)
-  downloadProgressState: {}, // Download progress state - preserved across refreshes
-  chatHistory: {}, // Chat message history per model
-  MAX_HISTORY: 100, // Cap chat history to 100 messages per model to prevent memory growth
+  currentModelRows: [],
+  autoSearchAttempted: new Set(),
+  startingIntervals: {},
   isRefreshing: false,
+  // Download progress
+  downloadProgressState: {},
+  // Chat
+  chatHistory: {},
+  MAX_HISTORY: 100,
+  // Archive browser
+  searchQuery: '',
+  searchMode: 'events',
+  journalEventType: 'all',
+  journalFromTs: null,
+  journalToTs: null,
+  convSort: 'updated',
+  convQuery: '',
+  filePath: null,
+  model: null,
+  view: 'journal',
+  conversationId: null,
+  pieceId: null,
+  pagination: {
+    conversations: { page: 1, pageSize: 50 },
+    events: { page: 1, pageSize: 100 },
+    files: { page: 1, pageSize: 100 },
+    journal: { page: 1, pageSize: 100 },
+  },
+  // File browser
+  pathStack: [],
+  browseType: 'directory',
+  isLoading: false,
+  currentDirHandle: null,
+  handleMap: new Map(),
+  onSelect: null,
+  modal: null,
+  rootPathPrefix: '',
 };
 
 // Load saved chat histories from localStorage

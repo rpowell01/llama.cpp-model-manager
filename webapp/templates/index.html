@@ -44,15 +44,15 @@
      <option value="solarized-dark">Solarized Dark</option>
      <option value="nord">Nord</option>
    </select>
-   <script type="module">
-     import { rechart } from './performance-graph.js';
-     // Apply theme to chart when theme changes
-     document.getElementById('themeSelector').addEventListener('change', function() {
-       const theme = this.value;
-       document.documentElement.setAttribute('data-theme', theme);
-       rechart();
-     });
-   </script>
+    <script type="module">
+      import { rechart } from '{{ url_for("static", filename="js/performance-graph.js") }}?v={{ cache_version }}';
+      // Apply theme to chart when theme changes
+      document.getElementById('themeSelector').addEventListener('change', function() {
+        const theme = this.value;
+        document.documentElement.setAttribute('data-theme', theme);
+        rechart();
+      });
+    </script>
 </header>
 
 {% if hardware_info %}

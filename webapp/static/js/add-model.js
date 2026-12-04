@@ -301,7 +301,6 @@ document.addEventListener('DOMContentLoaded', function () {
       });
     }
   });
-});
 
 // Attach to window for onclick handlers and external access
 window.openAddModelModal = openAddModelModal;

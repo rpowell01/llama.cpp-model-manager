@@ -191,12 +191,32 @@ export function showError(message, title = "Error") {
 }
 
 let _eventSource = null;
+let _initAttempted = false;
+
+// Global flag on window as additional guard against double-initialization
+// (e.g., from bfcache restore or module re-evaluation)
+if (typeof window !== 'undefined' && window.__logStreamInitialized) {
+  // Already initialized globally, skip module-level init
+  _initAttempted = true;
+}
+if (typeof window !== 'undefined') {
+  window.__logStreamInitialized = true;
+}
 
 /**
  * Initialize SSE log streaming
  */
 export function initLogStream() {
-  if (_eventSource) return;
+  // Multiple guards to prevent duplicate connections
+  if (_initAttempted) {
+    console.debug('initLogStream already attempted, skipping');
+    return;
+  }
+  if (_eventSource && _eventSource.readyState !== EventSource.CLOSED) {
+    console.debug('EventSource already active, skipping');
+    return;
+  }
+  _initAttempted = true;
 
   const el = document.getElementById('log');
   if (!el) return;
@@ -233,6 +253,7 @@ export function initLogStream() {
     console.warn('Log stream disconnected, reconnecting...');
     _eventSource.close();
     _eventSource = null;
+    _initAttempted = false; // Allow re-initialization
     // Reconnect after 5 seconds
     setTimeout(initLogStream, 5000);
   };

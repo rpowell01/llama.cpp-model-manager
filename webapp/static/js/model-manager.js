@@ -29,7 +29,7 @@ export function getSelectedModelId() {
  * Get the list of speculative-decoding model candidates from state.currentModelRows.
  * Called during refresh so the panel render has fresh options.
  */
-function getSpecDraftModels() {
+export function getSpecDraftModels() {
   return currentSpecDraftModels;
 }
 
@@ -303,14 +303,14 @@ function updateTileSelection(modelName) {
  * @param {string} name - Model name to normalize
  * @returns {string} Lowercase, trimmed model name with spaces/underscores/dots replaced by hyphens
  */
-function normalizeModelName(name) {
+export function normalizeModelName(name) {
   return name.trim().toLowerCase().replace(/[\s_.]+/g, '-');
 }
 
 /**
  * Close the properties panel
  */
-function closePanel() {
+export function closePanel() {
   state.selectedModel = null;
   // Clear tile selection visual state
   document.querySelectorAll('.tile').forEach(tile => {
@@ -677,4 +677,14 @@ function updatePanelProperties(modelData) {
 }
 
 export { fetchModelMetrics, formatMetricsTooltip, updateSingleTile, updatePanelProperties };
+
+// Attach to window for onclick handlers in dynamically generated HTML
+window.act = act;
+window.selectModel = selectModel;
+window.refresh = refresh;
+window.closePanel = closePanel;
+window.getSelectedModelId = getSelectedModelId;
+window.getSpecDraftModels = getSpecDraftModels;
+window.fetchModelMetrics = fetchModelMetrics;
+window.formatMetricsTooltip = formatMetricsTooltip;
 
