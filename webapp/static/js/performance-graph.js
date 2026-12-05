@@ -86,6 +86,23 @@ function ensureCanvasSize(canvas) {
 }
 
 function destroyCharts() {
+  // Use Chart.getChart(canvas) to find and destroy any chart associated with
+  // the canvas elements. This handles cases where chart references were lost
+  // but Chart.js still has the canvas registered.
+  const Chart = window.Chart;
+  if (Chart && performanceChartTime) {
+    const existingTimeChart = Chart.getChart(performanceChartTime);
+    if (existingTimeChart) {
+      existingTimeChart.destroy();
+    }
+  }
+  if (Chart && performanceChartRate) {
+    const existingRateChart = Chart.getChart(performanceChartRate);
+    if (existingRateChart) {
+      existingRateChart.destroy();
+    }
+  }
+  // Also destroy via stored references as a fallback
   if (metricsChartTime) {
     metricsChartTime.destroy();
     metricsChartTime = null;
