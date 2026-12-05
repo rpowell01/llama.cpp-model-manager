@@ -268,11 +268,15 @@ function updateMetricsChart(metricsData) {
 
   // Convert to Chart.js time scale format: array of { x: timestamp, y: value }
   // Time scale requires data points as { x: Date|string, y: number } objects
+  // Convert ISO strings to Date objects for better compatibility with date-fns adapter
   function toTimeSeries(timestamps, values) {
     const len = Math.min(timestamps.length, values.length);
     const result = [];
     for (let i = 0; i < len; i++) {
-      result.push({ x: timestamps[i], y: values[i] });
+      const ts = timestamps[i];
+      // Convert to Date object for Chart.js time scale compatibility
+      const date = new Date(ts);
+      result.push({ x: date, y: values[i] });
     }
     return result;
   }
