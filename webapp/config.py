@@ -251,6 +251,8 @@ DEFAULTS: dict[str, Any] = {
     # Custom HTTP Header for Kilo Code Config
     "custom_header_key": "",
     "custom_header_value": "",
+    # Custom model start parameter
+    "custom_model_start_param": "",
     # Generation / Sampling parameters
     "use_generation_params": False,
     "temperature": 0.7,

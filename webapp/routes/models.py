@@ -14,6 +14,7 @@ from webapp.metrics import fetch_metrics_snapshot
 from webapp.models import get_models, save_models, add_model_entry, delete_model_entry, refresh_models_cache
 from webapp.processes import _check_model_ready
 from webapp.state import add_log_entry
+from webapp.routes.lifecycle import _cleanup_start_locks, get_model_registry
 
 log = getLogger("llamaweb")
 
@@ -150,6 +151,14 @@ def api_delete_model():
     success = delete_model_entry(name, delete_files=delete_files)
     if not success:
         return jsonify({"error": f"Model '{name}' not found"}), 404
+    
+    # Clean up start locks for the deleted model and enforce LRU limit
+    try:
+        registry = get_model_registry()
+        _cleanup_start_locks(registry)
+    except Exception as e:
+        log.warning(f"Failed to clean up start locks after deleting model '{name}': {e}")
+    
     return jsonify({"status": "model deleted", "name": name, "delete_files": delete_files})
 
 

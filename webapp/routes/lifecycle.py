@@ -60,16 +60,37 @@ MODEL_READY_TIMEOUT_SECONDS = 600.0
 _model_registry = None
 
 # Lock to prevent concurrent start requests for the same model
-# Max entries to prevent unbounded growth - cleaned up periodically
+# Max entries to prevent unbounded growth - LRU eviction enforced on access
 _START_LOCKS_MAX_ENTRIES = 200
 _start_locks: dict[str, threading.Lock] = {}
 _start_locks_lock = threading.Lock()
+# Track access order for LRU eviction (model -> last_access_time)
+_start_locks_access: dict[str, float] = {}
 
 
 def _get_start_lock(model: str) -> threading.Lock:
-    """Get or create a lock for a specific model's start operation."""
+    """Get or create a lock for a specific model's start operation.
+    
+    Implements LRU eviction to prevent unbounded growth of the lock dictionary.
+    When the max entry count is reached, the least recently used lock is evicted.
+    """
+    import time
+    now = time.time()
     with _start_locks_lock:
+        # Update access time for LRU tracking
+        _start_locks_access[model] = now
+        
         if model not in _start_locks:
+            # Enforce max entries before adding new lock
+            if len(_start_locks) >= _START_LOCKS_MAX_ENTRIES:
+                # Find and remove least recently used entry
+                lru_model = min(_start_locks_access, key=_start_locks_access.get)
+                _start_locks.pop(lru_model, None)
+                _start_locks_access.pop(lru_model, None)
+                with _start_timestamps_lock:
+                    _start_timestamps.pop(lru_model, None)
+                log.debug(f"LRU eviction: removed start lock for model '{lru_model}'")
+            
             _start_locks[model] = threading.Lock()
         return _start_locks[model]
 
@@ -78,27 +99,37 @@ def _cleanup_start_locks(registry) -> None:
     """Remove start locks for models that no longer exist.
     
     Call periodically or after model deletion to prevent unbounded growth
-    of the _start_locks dictionary.
+    of the _start_locks dictionary. Also enforces max entry limit via LRU.
     """
+    # Get existing models; on failure, skip stale-model removal but still enforce LRU cap
     try:
         existing_models = {m.name for m in registry.list_models()}
+        have_registry = True
     except Exception:
-        return  # If we can't get models, don't clean up
+        have_registry = False
+        existing_models = set()
     
     with _start_locks_lock:
-        stale_models = set(_start_locks.keys()) - existing_models
-        for model in stale_models:
-            del _start_locks[model]
-    
-    # Enforce max entries to prevent unbounded growth
-    if len(_start_locks) > _START_LOCKS_MAX_ENTRIES:
-        # Remove oldest locks (by timestamp)
-        # Note: _start_timestamps tracks when models started, use that for ordering
-        sorted_models = sorted(_start_locks.keys(), key=lambda m: _start_timestamps.get(m, 0))
-        to_remove = len(_start_locks) - _START_LOCKS_MAX_ENTRIES
-        for model in sorted_models[:to_remove]:
-            _start_locks.pop(model, None)
-            _start_timestamps.pop(model, None)
+        # Remove locks for models that no longer exist (only if registry available)
+        if have_registry:
+            stale_models = set(_start_locks.keys()) - existing_models
+            for model in stale_models:
+                _start_locks.pop(model, None)
+                _start_locks_access.pop(model, None)
+                with _start_timestamps_lock:
+                    _start_timestamps.pop(model, None)
+        
+        # Enforce max entries via LRU (least recently used)
+        # This is a safety net in case _get_start_lock wasn't called recently
+        if len(_start_locks) > _START_LOCKS_MAX_ENTRIES:
+            sorted_models = sorted(_start_locks_access.keys(), key=lambda m: _start_locks_access.get(m, 0))
+            to_remove = len(_start_locks) - _START_LOCKS_MAX_ENTRIES
+            for model in sorted_models[:to_remove]:
+                _start_locks.pop(model, None)
+                _start_locks_access.pop(model, None)
+                with _start_timestamps_lock:
+                    _start_timestamps.pop(model, None)
+                log.debug(f"Cleanup LRU eviction: removed start lock for model '{model}'")
 
 
 class _StartLock:
@@ -373,6 +404,9 @@ def _force_kill_all_llama(model: str = "", port: int = 0) -> int:
 def api_start():
     """Start a model."""
     registry = g.registry
+    
+    # Periodic cleanup of stale start locks (also enforces LRU max entries)
+    _cleanup_start_locks(registry)
     
     start_success = False
     model = None
@@ -1124,6 +1158,9 @@ def _kill_lingering_service_listeners(model: str) -> None:
 def api_stop():
     """Stop a model."""
     registry = g.registry
+    
+    # Periodic cleanup of stale start locks (also enforces LRU max entries)
+    _cleanup_start_locks(registry)
     
     data = request.get_json(force=True) or {}
     model = data.get("model", "").strip()
