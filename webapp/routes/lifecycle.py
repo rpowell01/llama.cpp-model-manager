@@ -60,6 +60,8 @@ MODEL_READY_TIMEOUT_SECONDS = 600.0
 _model_registry = None
 
 # Lock to prevent concurrent start requests for the same model
+# Max entries to prevent unbounded growth - cleaned up periodically
+_START_LOCKS_MAX_ENTRIES = 200
 _start_locks: dict[str, threading.Lock] = {}
 _start_locks_lock = threading.Lock()
 
@@ -87,6 +89,16 @@ def _cleanup_start_locks(registry) -> None:
         stale_models = set(_start_locks.keys()) - existing_models
         for model in stale_models:
             del _start_locks[model]
+    
+    # Enforce max entries to prevent unbounded growth
+    if len(_start_locks) > _START_LOCKS_MAX_ENTRIES:
+        # Remove oldest locks (by timestamp)
+        # Note: _start_timestamps tracks when models started, use that for ordering
+        sorted_models = sorted(_start_locks.keys(), key=lambda m: _start_timestamps.get(m, 0))
+        to_remove = len(_start_locks) - _START_LOCKS_MAX_ENTRIES
+        for model in sorted_models[:to_remove]:
+            _start_locks.pop(model, None)
+            _start_timestamps.pop(model, None)
 
 
 class _StartLock:

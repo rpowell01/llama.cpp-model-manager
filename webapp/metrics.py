@@ -14,6 +14,8 @@ log = logging.getLogger("llamaweb")
 # (long prompt processing or generation) does not answer /metrics within the
 # request timeout, so the last known snapshot is reused instead of failing
 # the request outright.
+# Max entries to prevent unbounded growth - cleanup runs on each fetch
+_METRICS_SNAPSHOT_MAX_ENTRIES = 500
 _metrics_snapshots: dict[int, dict] = {}
 _metrics_snapshots_lock = threading.Lock()
 
@@ -214,6 +216,17 @@ def fetch_metrics_snapshot(port: int, timeout: float = 10.0) -> MetricsSnapshot:
                 continue
             with _metrics_snapshots_lock:
                 _metrics_snapshots[port] = {"values": values, "fetched_at": time.time()}
+                # Enforce max entries to prevent unbounded growth
+                if len(_metrics_snapshots) > _METRICS_SNAPSHOT_MAX_ENTRIES:
+                    # Remove oldest entries (by fetched_at timestamp)
+                    now = time.time()
+                    sorted_items = sorted(
+                        _metrics_snapshots.items(), 
+                        key=lambda x: x[1].get("fetched_at", 0)
+                    )
+                    to_remove = len(_metrics_snapshots) - _METRICS_SNAPSHOT_MAX_ENTRIES
+                    for k, _ in sorted_items[:to_remove]:
+                        del _metrics_snapshots[k]
             return MetricsSnapshot(values=values, error=None, stale=False, age_seconds=None)
         except Exception as e:
             error = f"{type(e).__name__} from {try_host}: {e}"

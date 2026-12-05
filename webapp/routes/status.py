@@ -56,14 +56,22 @@ _status_executor = ThreadPoolExecutor(max_workers=8, thread_name_prefix="model-s
 # File existence cache with TTL
 _file_exists_cache = {}
 _FILE_EXISTS_TTL = 10  # seconds
+_FILE_EXISTS_MAX_ENTRIES = 500
 
 # Mnemonic proxy health cache with TTL
 _proxy_health_cache = {}
 _PROXY_HEALTH_TTL = 5  # seconds
+_PROXY_HEALTH_MAX_ENTRIES = 200
 
 # Port listener cache with TTL (to avoid repeated netstat calls for same port)
 _port_listener_cache = {}
 _PORT_LISTENER_TTL = 5  # seconds
+_PORT_LISTENER_MAX_ENTRIES = 200
+
+# Model list cache with TTL
+_model_list_cache = {}
+_MODEL_LIST_CACHE_TTL = 2.0  # seconds
+_MODEL_LIST_MAX_ENTRIES = 100
 
 
 def _get_cached_file_exists(model_path: Path) -> tuple[bool, float | None]:
@@ -91,6 +99,15 @@ def _get_cached_file_exists(model_path: Path) -> tuple[bool, float | None]:
             pass
     
     _file_exists_cache[path_str] = {"exists": exists, "size_gb": size_gb, "timestamp": now}
+    
+    # Enforce max entries to prevent unbounded growth
+    if len(_file_exists_cache) > _FILE_EXISTS_MAX_ENTRIES:
+        # Remove oldest entries (by timestamp)
+        sorted_items = sorted(_file_exists_cache.items(), key=lambda x: x[1]["timestamp"])
+        to_remove = len(_file_exists_cache) - _FILE_EXISTS_MAX_ENTRIES
+        for k, _ in sorted_items[:to_remove]:
+            del _file_exists_cache[k]
+    
     return exists, size_gb
 
 
@@ -188,6 +205,15 @@ def _get_cached_proxy_health(model: str, proxy_port: int) -> dict:
 
     status = _probe_proxy_health(proxy_port)
     _proxy_health_cache[cache_key] = {"status": status, "timestamp": now}
+    
+    # Enforce max entries to prevent unbounded growth
+    if len(_proxy_health_cache) > _PROXY_HEALTH_MAX_ENTRIES:
+        # Remove oldest entries (by timestamp)
+        sorted_items = sorted(_proxy_health_cache.items(), key=lambda x: x[1]["timestamp"])
+        to_remove = len(_proxy_health_cache) - _PROXY_HEALTH_MAX_ENTRIES
+        for k, _ in sorted_items[:to_remove]:
+            del _proxy_health_cache[k]
+    
     return status
 
 
@@ -207,6 +233,15 @@ def _get_cached_port_listener(port: int, platform: str) -> bool:
     has_listener = _port_has_listener(port, platform)
     
     _port_listener_cache[cache_key] = {"has_listener": has_listener, "timestamp": now}
+    
+    # Enforce max entries to prevent unbounded growth
+    if len(_port_listener_cache) > _PORT_LISTENER_MAX_ENTRIES:
+        # Remove oldest entries (by timestamp)
+        sorted_items = sorted(_port_listener_cache.items(), key=lambda x: x[1]["timestamp"])
+        to_remove = len(_port_listener_cache) - _PORT_LISTENER_MAX_ENTRIES
+        for k, _ in sorted_items[:to_remove]:
+            del _port_listener_cache[k]
+    
     return has_listener
 
 

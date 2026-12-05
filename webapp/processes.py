@@ -793,6 +793,8 @@ def check_port_active(port: int, platform: str = "auto") -> bool:
 
 
 # Cache for model list per port to avoid repeated HTTP requests
+# Max entries to prevent unbounded growth - cleanup runs on each cache update
+_MODEL_LIST_CACHE_MAX_ENTRIES = 100
 _model_list_cache: dict[int, tuple[float, list[str]]] = {}
 _model_list_cache_lock = threading.Lock()
 _MODEL_LIST_CACHE_TTL = 2.0  # seconds
@@ -857,11 +859,24 @@ def _check_model_ready(port: int, model_name: str | None = None) -> bool:
                     # Update cache
                     with _model_list_cache_lock:
                         _model_list_cache[port] = (current_time, model_list)
+                        # Enforce max entries to prevent unbounded growth
+                        if len(_model_list_cache) > _MODEL_LIST_CACHE_MAX_ENTRIES:
+                            # Remove oldest entries (by timestamp)
+                            sorted_items = sorted(_model_list_cache.items(), key=lambda x: x[1][0])
+                            to_remove = len(_model_list_cache) - _MODEL_LIST_CACHE_MAX_ENTRIES
+                            for k, _ in sorted_items[:to_remove]:
+                                del _model_list_cache[k]
                     return model_name in model_list
                 except Exception:
                     # If we can't parse JSON, fall back to just checking status code
                     with _model_list_cache_lock:
                         _model_list_cache[port] = (current_time, [])
+                        # Enforce max entries to prevent unbounded growth
+                        if len(_model_list_cache) > _MODEL_LIST_CACHE_MAX_ENTRIES:
+                            sorted_items = sorted(_model_list_cache.items(), key=lambda x: x[1][0])
+                            to_remove = len(_model_list_cache) - _MODEL_LIST_CACHE_MAX_ENTRIES
+                            for k, _ in sorted_items[:to_remove]:
+                                del _model_list_cache[k]
                     return False
         except Exception as e:
             log.debug(f"Health check failed for {url}: {e}")

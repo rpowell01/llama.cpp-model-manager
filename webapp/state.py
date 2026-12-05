@@ -31,6 +31,8 @@ _log_buffer_lock = threading.Lock()
 
 # Deduplication: track recent log entries to prevent duplicates
 # Key: message_hash, Value: last_seen_timestamp (float)
+# Max entries to prevent unbounded growth - cleanup runs on every addition
+_LOG_DEDUP_MAX_ENTRIES = 1000
 _log_dedup_cache: dict = {}
 _log_dedup_lock = threading.Lock()
 
@@ -76,6 +78,13 @@ def add_log_entry(message: str, color: str = "inherit") -> None:
         keys_to_remove = [k for k, v in _log_dedup_cache.items() if v < cutoff]
         for k in keys_to_remove:
             del _log_dedup_cache[k]
+        # Enforce max entries to prevent unbounded growth
+        if len(_log_dedup_cache) > _LOG_DEDUP_MAX_ENTRIES:
+            # Remove oldest entries (by timestamp)
+            sorted_items = sorted(_log_dedup_cache.items(), key=lambda x: x[1])
+            to_remove = len(_log_dedup_cache) - _LOG_DEDUP_MAX_ENTRIES
+            for k, _ in sorted_items[:to_remove]:
+                del _log_dedup_cache[k]
     
     entry = {"timestamp": ts, "message": message, "color": color}
     

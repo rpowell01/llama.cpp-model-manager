@@ -1277,6 +1277,8 @@ class MnemonicProxyManager:
 
 
 # Global proxy manager instances (one per model)
+# Max entries to prevent unbounded growth - cleaned up when models are stopped
+_PROXY_MANAGERS_MAX_ENTRIES = 200
 _proxy_managers: dict[str, MnemonicProxyManager] = {}
 _proxy_managers_lock = threading.Lock()
 
@@ -1326,6 +1328,20 @@ def create_proxy_manager(
             mcp_enabled=mcp_enabled,
             mcp_port=mcp_port,
         )
+        # Enforce max entries to prevent unbounded growth
+        if len(_proxy_managers) > _PROXY_MANAGERS_MAX_ENTRIES:
+            # Remove oldest entries (by start time)
+            sorted_items = sorted(
+                _proxy_managers.items(), 
+                key=lambda x: x[1]._start_time or 0
+            )
+            to_remove = len(_proxy_managers) - _PROXY_MANAGERS_MAX_ENTRIES
+            for k, _ in sorted_items[:to_remove]:
+                try:
+                    _proxy_managers[k].stop()
+                except Exception:
+                    pass
+                del _proxy_managers[k]
         return _proxy_managers[model_name]
 
 
