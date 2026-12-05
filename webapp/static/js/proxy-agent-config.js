@@ -346,7 +346,7 @@ function generateConfig(agentType, proxyUrl, modelId, context, mmproj) {
     // Detect whether we're using mnemonic proxy or llama.cpp directly
     // Mnemonic proxy default port is 8096; llama.cpp default is 8080
     const isMnemonicProxy = normalizedUrl.includes(':8096') || normalizedUrl.includes('mnemonic');
-    const proxyLabel = isMnemonicProxy ? 'mnemonic-proxy' : 'llama-proxy';
+    const proxyLabel = isMnemonicProxy ? 'mnemonic-proxy' : 'llama.cpp';
     const proxyLabelDisplay = isMnemonicProxy ? 'Mnemonic Proxy' : 'llama.cpp';
     
     // Calculate limits for kilo if context is provided
