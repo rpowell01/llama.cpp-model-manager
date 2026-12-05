@@ -266,6 +266,24 @@ function updateMetricsChart(metricsData) {
   const specAcceptanceRates = metricsData.spec_acceptance_rates || [];
   const specSpeedups = metricsData.spec_speedups || [];
 
+  // Convert to Chart.js time scale format: array of { x: timestamp, y: value }
+  // Time scale requires data points as { x: Date|string, y: number } objects
+  function toTimeSeries(timestamps, values) {
+    const len = Math.min(timestamps.length, values.length);
+    const result = [];
+    for (let i = 0; i < len; i++) {
+      result.push({ x: timestamps[i], y: values[i] });
+    }
+    return result;
+  }
+
+  const promptEvalTimeData = toTimeSeries(labels, promptEvalTimes);
+  const genEvalTimeData = toTimeSeries(labels, genEvalTimes);
+  const promptEvalRateData = toTimeSeries(labels, promptEvalRates);
+  const genRateData = toTimeSeries(labels, genRates);
+  const specAcceptanceData = toTimeSeries(labels, specAcceptanceRates);
+  const specSpeedupData = toTimeSeries(labels, specSpeedups);
+
   const rootStyles = getComputedStyle(document.documentElement);
   const chartTextColor = rootStyles.getPropertyValue('--chart-text').trim() || '#e0e0e0';
   const chartGridColor = rootStyles.getPropertyValue('--chart-grid').trim() || '#4a5a8a';
@@ -280,11 +298,10 @@ function updateMetricsChart(metricsData) {
   metricsChartTime = new Chart(ctxTime, {
     type: 'line',
     data: {
-      labels,
       datasets: [
         {
           label: 'Prompt Eval Time (ms/token)',
-          data: promptEvalTimes,
+          data: promptEvalTimeData,
           borderColor: 'rgb(255, 99, 132)',
           backgroundColor: 'rgba(255, 99, 132, 0.1)',
           yAxisID: 'y1',
@@ -296,7 +313,7 @@ function updateMetricsChart(metricsData) {
         },
         {
           label: 'Gen Eval Time (ms/token)',
-          data: genEvalTimes,
+          data: genEvalTimeData,
           borderColor: 'rgb(54, 235, 162)',
           backgroundColor: 'rgba(54, 235, 162, 0.1)',
           yAxisID: 'y1',
@@ -411,11 +428,10 @@ function updateMetricsChart(metricsData) {
   metricsChartRate = new Chart(ctxRate, {
     type: 'line',
     data: {
-      labels,
       datasets: [
         {
           label: 'Prompt Eval Rate (tok/s)',
-          data: promptEvalRates,
+          data: promptEvalRateData,
           borderColor: 'rgb(255, 159, 64)',
           backgroundColor: 'rgba(255, 159, 64, 0.1)',
           yAxisID: 'y2',
@@ -427,7 +443,7 @@ function updateMetricsChart(metricsData) {
         },
         {
           label: 'Gen Rate (tok/s)',
-          data: genRates,
+          data: genRateData,
           borderColor: 'rgb(54, 162, 235)',
           backgroundColor: 'rgba(54, 162, 235, 0.1)',
           yAxisID: 'y2',
@@ -439,7 +455,7 @@ function updateMetricsChart(metricsData) {
         },
         {
           label: 'Spec Acceptance (%)',
-          data: specAcceptanceRates,
+          data: specAcceptanceData,
           borderColor: 'rgb(75, 192, 192)',
           backgroundColor: 'rgba(75, 192, 192, 0.1)',
           yAxisID: 'y2',
@@ -451,7 +467,7 @@ function updateMetricsChart(metricsData) {
         },
         {
           label: 'Spec Speedup (%)',
-          data: specSpeedups,
+          data: specSpeedupData,
           borderColor: 'rgb(153, 102, 255)',
           backgroundColor: 'rgba(153, 102, 255, 0.1)',
           yAxisID: 'y2',
