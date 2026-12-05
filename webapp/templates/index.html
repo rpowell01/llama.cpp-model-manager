@@ -32,8 +32,8 @@
     }
   </style>
   <script src="{{ url_for('static', filename='js/vendor/chart.umd.min.js') }}"></script>
-  <!-- Date adapter for Chart.js time scales -->
-  <script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns@3.0.0/dist/chartjs-adapter-date-fns.bundle.min.js"></script>
+  <!-- Date adapter for Chart.js time scales (local copy to avoid tracking prevention issues) -->
+  <script src="{{ url_for('static', filename='js/vendor/chartjs-adapter-date-fns.bundle.min.js') }}"></script>
   <script src="{{ url_for('static', filename='js/proxy-agent-config.js') }}"></script>
 </head>
 <body>
