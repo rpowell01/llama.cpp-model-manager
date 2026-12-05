@@ -1815,12 +1815,12 @@ html += genParamsHtml;
 
   // Kilo Code Configuration section
   html += `<div class="panel-section collapsed">
-     <h3>Kilo Code Integration</h3>
+      <h3>Coding Agent Integration</h3>
      <div class="panel-grid">
        <div class="panel-item full-width">
-         <button id="generate-config-${modelSafeId}" class="btn-primary">📋 Generate Kilo Code Config</button>
+         <button id="generate-config-${modelSafeId}" class="btn-primary">📋 Generate Coding Agent Config</button>
          <p style="margin-top: 0.5rem; font-size: 0.85rem; color: var(--text2);">
-           Generate a provider configuration for Kilo Code based on this model's settings.
+           Generate provider configuration for connecting this model to your coding assistant.
          </p>
        </div>
      </div>
