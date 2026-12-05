@@ -2,7 +2,7 @@
  * Add Model form handling and model search (ES6 module)
  */
 
-import { he } from './core.js';
+import { he, logHtml } from './core.js';
 import { refresh } from './model-manager.js';
 
 /**
