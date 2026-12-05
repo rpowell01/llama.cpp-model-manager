@@ -138,18 +138,21 @@ class Scheduler:
 
         Returns immediately when automatic export is disabled, so toggling
         ``enabled`` at runtime stops further exports without stopping the
-        thread itself.
+        thread itself. However, start lock cleanup runs regardless of export
+        enabled state to prevent unbounded growth of _start_locks.
         """
-        if not self.enabled:
-            return
-        # Use Flask app context
+        # Use Flask app context for cleanup (runs regardless of export enabled)
         with self.app.app_context():
             # Get model registry
             registry = get_status_registry()
 
-            # Clean up stale start locks periodically
+            # Clean up stale start locks periodically (always runs)
             _cleanup_start_locks(registry)
 
+        if not self.enabled:
+            return
+        # Use Flask app context for metrics export
+        with self.app.app_context():
             # Get all models
             models = get_models()
             model_names = list(models.keys())
