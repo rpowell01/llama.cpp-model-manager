@@ -1497,6 +1497,6 @@ def build_cmd(model: str, port: int | str, meta: dict[str, Any]) -> list[str]:
         # Split by whitespace and add each token to the command
         for param in custom_start_param.split():
             cmd.append(param)
-    
+
     log.info(f"Build command for {model}: {cmd}")
     return cmd

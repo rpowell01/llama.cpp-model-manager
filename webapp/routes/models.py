@@ -831,7 +831,7 @@ def api_save_mnemonic_default_config_override():
         "mask_anchor", "mask_reasoning", "mask_tool_args", "slot_save", "seal_experimental",
         "notes_max_tokens", "response_floor", "recall_struct", "recall_flex", "recall_multi",
         "auto_recall", "tools_paging", "tools_paging_native_split", "tools_paging_native_split_build",
-        "engine_tokenize", "mask_trigger", "mask_target", "keep_recent_tokens", "min_batch_tokens",
+        "tools_core", "engine_tokenize", "mask_trigger", "mask_target", "keep_recent_tokens", "min_batch_tokens",
         "min_age_turns", "kv_archive", "kv_archive_idle_s", "kv_archive_min_age_s",
         "kv_archive_level", "kv_archive_threads", "kv_archive_poll_s", "kv_archive_min_bytes",
         "window_estimate_slack"
@@ -839,6 +839,71 @@ def api_save_mnemonic_default_config_override():
     invalid_keys = [k for k in data.keys() if k not in allowed_keys]
     if invalid_keys:
         return jsonify({"error": f"Invalid config keys: {', '.join(invalid_keys)}"}), 400
+    
+    # Type validation for known fields
+    type_schema = {
+        # String fields
+        "engine": str,
+        "tools_paging_native_split_build": str,
+        "tools_core": str,
+        # Boolean fields
+        "autosave": bool,
+        "mask_anchor": bool,
+        "mask_reasoning": bool,
+        "mask_tool_args": bool,
+        "slot_save": bool,
+        "seal_experimental": bool,
+        "recall_struct": bool,
+        "recall_flex": bool,
+        "recall_multi": bool,
+        "auto_recall": bool,
+        "tools_paging": bool,
+        "tools_paging_native_split": bool,
+        "engine_tokenize": bool,
+        "kv_archive": bool,
+        # Integer fields
+        "autosave_idle_s": int,
+        "autosave_keep": int,
+        "autosave_max_gb": int,
+        "notes_max_tokens": int,
+        "response_floor": int,
+        "mask_trigger": int,
+        "mask_target": int,
+        "keep_recent_tokens": int,
+        "min_batch_tokens": int,
+        "min_age_turns": int,
+        "kv_archive_idle_s": int,
+        "kv_archive_min_age_s": int,
+        "kv_archive_level": int,
+        "kv_archive_threads": int,
+        "kv_archive_poll_s": int,
+        "kv_archive_min_bytes": int,
+        # Float fields
+        "window_estimate_slack": (int, float),
+    }
+    
+    type_errors = []
+    for key, expected_type in type_schema.items():
+        if key in data:
+            value = data[key]
+            # Handle tuple of types (e.g., (int, float) for window_estimate_slack)
+            if isinstance(expected_type, tuple):
+                # Reject bool for numeric fields (bool is subclass of int in Python)
+                if isinstance(value, bool):
+                    type_errors.append(f"{key}: expected {', '.join(t.__name__ for t in expected_type)}, got bool")
+                elif not isinstance(value, expected_type):
+                    type_errors.append(f"{key}: expected {', '.join(t.__name__ for t in expected_type)}, got {type(value).__name__}")
+            elif expected_type is int or expected_type is float:
+                # Reject bool for int/float fields (bool is subclass of int in Python)
+                if isinstance(value, bool):
+                    type_errors.append(f"{key}: expected {expected_type.__name__}, got bool")
+                elif not isinstance(value, expected_type):
+                    type_errors.append(f"{key}: expected {expected_type.__name__}, got {type(value).__name__}")
+            elif not isinstance(value, expected_type):
+                type_errors.append(f"{key}: expected {expected_type.__name__}, got {type(value).__name__}")
+    
+    if type_errors:
+        return jsonify({"error": f"Invalid config types: {'; '.join(type_errors)}"}), 400
     
     try:
         save_mnemonic_default_config_override(data)

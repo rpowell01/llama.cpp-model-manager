@@ -1966,11 +1966,11 @@ content.querySelectorAll('.panel-section h3').forEach(h3 => {
       'keep': 32768,
       'swa_full': false,
       
-       // Custom model start parameter string
-       'custom_model_start_param': '',
-       
-       // Chat template
-       'chat_template_file': '',
+      // Custom model start parameter string
+      'custom_model_start_param': '',
+      
+      // Chat template
+      'chat_template_file': '',
       
       // Multimodal projector
       'mmproj': '',
