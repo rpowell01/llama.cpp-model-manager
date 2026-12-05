@@ -364,22 +364,25 @@ function updateMetricsChart(metricsData) {
           grid: { color: chartGridColor },
         },
         x: {
-          type: 'category',
+          type: 'time',
+          time: {
+            parser: 'iso',
+            tooltipFormat: 'HH:mm:ss',
+            unit: 'hour',
+            displayFormats: {
+              second: 'HH:mm:ss',
+              minute: 'HH:mm',
+              hour: 'HH:mm',
+              day: 'MMM dd',
+              week: 'MMM dd',
+              month: 'MMM yyyy',
+            },
+          },
           ticks: {
             color: chartTextColor,
             font: { size: 10 },
             maxTicksLimit: 6,
-            callback: function (value, index, ticks) {
-              if (value === undefined || value === null) return '';
-              const date = new Date(value);
-              if (isNaN(date.getTime())) return '';
-              return date.toLocaleTimeString('en-US', {
-                hour12: false,
-                hour: '2-digit',
-                minute: '2-digit',
-                second: '2-digit',
-              });
-            },
+            source: 'auto',
           },
           grid: { color: chartGridColor, drawOnChartArea: false },
         },
@@ -503,40 +506,43 @@ function updateMetricsChart(metricsData) {
       },
       scales: {
         y2: {
-          type: 'linear',
-          display: true,
-          position: 'right',
-          title: {
+            type: 'linear',
             display: true,
-            text: 'Rate / %',
-            color: chartTextColor,
-            font: { size: 10, weight: '500' },
-          },
-          ticks: { color: chartTextColor, font: { size: 10 }, maxTicksLimit: 4 },
-          grid: { color: chartGridColor },
-          max: 300,
-        },
-        x: {
-          type: 'category',
-          ticks: {
-            color: chartTextColor,
-            font: { size: 10 },
-            maxTicksLimit: 6,
-            callback: function (value, index, ticks) {
-              if (value === undefined || value === null) return '';
-              const date = new Date(value);
-              if (isNaN(date.getTime())) return '';
-              return date.toLocaleTimeString('en-US', {
-                hour12: false,
-                hour: '2-digit',
-                minute: '2-digit',
-                second: '2-digit',
-              });
+            position: 'right',
+            title: {
+              display: true,
+              text: 'Rate / %',
+              color: chartTextColor,
+              font: { size: 10, weight: '500' },
             },
+            ticks: { color: chartTextColor, font: { size: 10 }, maxTicksLimit: 4 },
+            grid: { color: chartGridColor },
+            max: 300,
           },
-          grid: { color: chartGridColor, drawOnChartArea: false },
+          x: {
+            type: 'time',
+            time: {
+              parser: 'iso',
+              tooltipFormat: 'HH:mm:ss',
+              unit: 'hour',
+              displayFormats: {
+                second: 'HH:mm:ss',
+                minute: 'HH:mm',
+                hour: 'HH:mm',
+                day: 'MMM dd',
+                week: 'MMM dd',
+                month: 'MMM yyyy',
+              },
+            },
+            ticks: {
+              color: chartTextColor,
+              font: { size: 10 },
+              maxTicksLimit: 6,
+              source: 'auto',
+            },
+            grid: { color: chartGridColor, drawOnChartArea: false },
+          },
         },
-      },
     },
   });
 

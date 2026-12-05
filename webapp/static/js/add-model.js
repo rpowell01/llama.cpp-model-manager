@@ -250,7 +250,7 @@ document.addEventListener('DOMContentLoaded', function () {
               try {
                 const portResp = await fetch('/api/next-port');
                 const portData = await portResp.json();
-                document.queryester('input[name="port"]').value = portData.port;
+                document.querySelector('input[name="port"]').value = portData.port;
               } catch (portErr) {
                 console.error('Failed to get next port:', portErr);
                 // Default to 11000 if fetch fails

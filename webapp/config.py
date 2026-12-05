@@ -847,7 +847,7 @@ BENCHMARK_ENABLED = BENCHMARK_ENABLED_STR in ("true", "1", "yes", "on")
 #
 # Automatic periodic metrics export for running models is handled by the
 # background scheduler (scheduler.py). These settings control whether export
-# runs, how often, and which models are included.
+# runs, how often, which models are included, and how long to retain CSV files.
 # ──────────────────────────────────────────────────────────────────────────────
 
 # METRICS_EXPORT_ENABLED: Enable/disable automatic metrics export
@@ -873,6 +873,17 @@ if METRICS_EXPORT_MODELS_ENV:
     METRICS_EXPORT_MODELS = [m.strip() for m in METRICS_EXPORT_MODELS_ENV.split(",") if m.strip()]
 else:
     METRICS_EXPORT_MODELS = []
+
+# METRICS_EXPORT_RETENTION_DAYS: Delete CSV files older than this many days.
+# Default: 7. Valid range: 1-365. Set to 0 to disable automatic cleanup.
+try:
+    METRICS_EXPORT_RETENTION_DAYS = int(os.getenv("METRICS_EXPORT_RETENTION_DAYS", "7"))
+except ValueError:
+    METRICS_EXPORT_RETENTION_DAYS = 7
+if METRICS_EXPORT_RETENTION_DAYS < 0:
+    METRICS_EXPORT_RETENTION_DAYS = 0
+elif METRICS_EXPORT_RETENTION_DAYS > 365:
+    METRICS_EXPORT_RETENTION_DAYS = 365
 
 # ──────────────────────────────────────────────────────────────────────────────
 # llama.cpp platform/backend directory configuration

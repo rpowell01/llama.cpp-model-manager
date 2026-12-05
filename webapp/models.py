@@ -691,6 +691,27 @@ def delete_model_entry(name: str, delete_files: bool = False) -> bool:
                         model_dir.rmdir()
                 except Exception:
                     pass
+        
+        # Clean up metrics export CSV file for this model
+        # CSV files are stored in BASE_DIR/metrics_exports/{safe_name}_metrics.csv
+        # where safe_name = model_key.replace('/', '_').replace(' ', '_') (matching exporter)
+        try:
+            csv_dir = BASE_DIR / "metrics_exports"
+            safe_name = model_key.replace('/', '_').replace(' ', '_')
+            csv_path = csv_dir / f"{safe_name}_metrics.csv"
+            if csv_path.exists():
+                csv_path.unlink()
+                log.info(f"Deleted metrics export CSV for model '{model_key}': {csv_path}")
+            # Remove metrics_exports directory if empty
+            try:
+                if csv_dir.exists() and not any(csv_dir.iterdir()):
+                    csv_dir.rmdir()
+                    log.info(f"Removed empty metrics_exports directory: {csv_dir}")
+            except Exception:
+                pass
+        except Exception as e:
+            log.warning(f"Failed to clean up metrics export CSV for model '{model_key}': {e}")
+        
         del models[model_key]
         save_models(models)
         # Refresh the in-memory cache

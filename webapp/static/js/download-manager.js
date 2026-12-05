@@ -2,7 +2,7 @@
  * Download management - model downloads, progress tracking, modals (ES6 module)
  */
 
-import { he, safeId, logHtml } from './core.js';
+import { he, safeId, logHtml, fmtSize } from './core.js';
 import { refresh } from './model-manager.js';
 import { state } from './state.js';
 

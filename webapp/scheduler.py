@@ -26,6 +26,7 @@ from webapp.config import (
     METRICS_EXPORT_ENABLED,
     METRICS_EXPORT_INTERVAL_SECONDS,
     METRICS_EXPORT_MODELS,
+    METRICS_EXPORT_RETENTION_DAYS,
 )
 
 log = logging.getLogger("llamaweb.scheduler")
@@ -74,6 +75,11 @@ class Scheduler:
         self.interval = interval
         # Optional allowlist of models to export (empty = all running models)
         self.export_models = set(METRICS_EXPORT_MODELS)
+        # Retention period for CSV cleanup (days). 0 = disabled.
+        self.retention_days = METRICS_EXPORT_RETENTION_DAYS
+        # Cleanup runs daily (86400 seconds)
+        self.cleanup_interval = 86400
+        self._last_cleanup = 0.0
         self._thread: Optional[threading.Thread] = None
         self._stop_event = threading.Event()
         self._lock = threading.Lock()
@@ -121,6 +127,7 @@ class Scheduler:
             while not self._stop_event.is_set():
                 try:
                     self._export_cycle()
+                    self._maybe_cleanup()
                 except Exception as e:
                     log.error("Error in scheduler export cycle: %s", e, exc_info=True)
 
@@ -132,6 +139,27 @@ class Scheduler:
             with self._lock:
                 self._running = False
             log.info("Scheduler thread exiting")
+
+    def _maybe_cleanup(self) -> None:
+        """Run CSV cleanup if retention is enabled and enough time has passed."""
+        if self.retention_days <= 0:
+            return
+
+        import time
+        now = time.time()
+        if now - self._last_cleanup >= self.cleanup_interval:
+            try:
+                with self.app.app_context():
+                    from webapp.exporter import cleanup_metrics_exports
+                    result = cleanup_metrics_exports(self.retention_days)
+                    if result.get("deleted"):
+                        log.info("Scheduled cleanup removed %d old CSV files", len(result["deleted"]))
+                    if result.get("errors"):
+                        log.warning("Scheduled cleanup errors: %s", result["errors"])
+            except Exception as e:
+                log.error("Error during scheduled metrics cleanup: %s", e, exc_info=True)
+            finally:
+                self._last_cleanup = now
 
     def _export_cycle(self) -> None:
         """One cycle: check running models and export metrics for each.
@@ -252,10 +280,12 @@ class Scheduler:
             enabled = self.enabled
             interval = self.interval
             models = sorted(self.export_models)
+            retention_days = self.retention_days
         return {
             "enabled": enabled,
             "interval_seconds": interval,
             "models": models,
+            "retention_days": retention_days,
         }
 
     def update_config(
@@ -263,6 +293,7 @@ class Scheduler:
         enabled: Optional[bool] = None,
         interval_seconds: Optional[int] = None,
         models: Optional[list[str]] = None,
+        retention_days: Optional[int] = None,
     ) -> dict:
         """
         Update the live export configuration.
@@ -283,6 +314,7 @@ class Scheduler:
             enabled: Whether automatic export is enabled.
             interval_seconds: Export interval in seconds (1-3600).
             models: Allowlist of model names to export (empty = all running).
+            retention_days: CSV file retention period in days (0-365, 0 = disabled).
 
         Returns:
             The updated configuration dict.
@@ -311,6 +343,17 @@ class Scheduler:
 
             if models is not None:
                 self.export_models = set(m.strip() for m in models if m.strip())
+
+            if retention_days is not None:
+                try:
+                    retention = int(retention_days)
+                except (TypeError, ValueError):
+                    raise ValueError("retention_days must be an integer")
+                if retention < 0:
+                    retention = 0
+                elif retention > 365:
+                    retention = 365
+                self.retention_days = retention
 
         return self.get_config()
 

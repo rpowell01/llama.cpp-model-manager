@@ -8,6 +8,9 @@ threads.
 The CSV format and derived metrics match ``api_export_metrics`` in
 ``routes/models.py`` so that manual and automatic exports produce identical
 rows.
+
+Also provides cleanup functionality to remove CSV files older than a
+configured retention period.
 """
 
 from __future__ import annotations
@@ -16,6 +19,7 @@ import csv
 import logging
 import os
 import threading
+import time
 
 # fcntl is Unix-only; guard the import so the module still loads on Windows
 # (the flock call sites degrade gracefully when fcntl is unavailable).
@@ -23,7 +27,7 @@ try:
     import fcntl
 except ImportError:  # pragma: no cover - Windows platform path
     fcntl = None
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Optional
 
@@ -272,3 +276,45 @@ def export_metrics_for_model(model_name: str) -> dict:
         "Exported metrics for model '%s' to %s", model_key, csv_path
     )
     return {"status": "exported", "csv_path": str(csv_path), "row": row}
+
+
+def cleanup_metrics_exports(retention_days: int) -> dict:
+    """Delete CSV files in metrics_exports/ older than retention_days.
+
+    Args:
+        retention_days: Number of days to retain. Files older than this
+            will be deleted. If 0 or negative, no cleanup is performed.
+
+    Returns:
+        Dict with 'deleted' (list of deleted file paths) and 'errors' (list of error messages).
+    """
+    if retention_days <= 0:
+        log.debug("Metrics export cleanup disabled (retention_days=%d)", retention_days)
+        return {"deleted": [], "errors": []}
+
+    CSV_DIR.mkdir(exist_ok=True)
+    cutoff_time = time.time() - (retention_days * 86400)  # days to seconds
+    deleted = []
+    errors = []
+
+    try:
+        for csv_file in CSV_DIR.glob("*_metrics.csv"):
+            try:
+                # Check file modification time
+                mtime = csv_file.stat().st_mtime
+                if mtime < cutoff_time:
+                    csv_file.unlink()
+                    deleted.append(str(csv_file))
+                    log.info("Deleted old metrics export: %s", csv_file)
+            except OSError as e:
+                error_msg = f"Failed to delete {csv_file}: {e}"
+                log.warning(error_msg)
+                errors.append(error_msg)
+    except Exception as e:
+        error_msg = f"Error during metrics export cleanup: {e}"
+        log.error(error_msg)
+        errors.append(error_msg)
+
+    if deleted:
+        log.info("Metrics export cleanup: deleted %d files older than %d days", len(deleted), retention_days)
+    return {"deleted": deleted, "errors": errors}

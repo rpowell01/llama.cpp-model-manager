@@ -930,11 +930,13 @@ def api_get_export_config():
             METRICS_EXPORT_ENABLED,
             METRICS_EXPORT_INTERVAL_SECONDS,
             METRICS_EXPORT_MODELS,
+            METRICS_EXPORT_RETENTION_DAYS,
         )
         return jsonify({
             "enabled": METRICS_EXPORT_ENABLED,
             "interval_seconds": METRICS_EXPORT_INTERVAL_SECONDS,
             "models": list(METRICS_EXPORT_MODELS),
+            "retention_days": METRICS_EXPORT_RETENTION_DAYS,
         })
     return jsonify(scheduler.get_config())
 
@@ -952,6 +954,7 @@ def api_set_export_config():
             enabled=data.get("enabled"),
             interval_seconds=data.get("interval_seconds"),
             models=data.get("models"),
+            retention_days=data.get("retention_days"),
         )
     except ValueError as e:
         return jsonify({"error": str(e)}), 400

@@ -570,9 +570,11 @@ function initGlobalConfigModal() {
       const enabledEl = document.getElementById('export-config-enabled');
       const intervalEl = document.getElementById('export-config-interval');
       const modelsEl = document.getElementById('export-config-models');
+      const retentionEl = document.getElementById('export-config-retention');
       if (enabledEl) enabledEl.checked = config.enabled || false;
       if (intervalEl) intervalEl.value = config.interval_seconds || 60;
       if (modelsEl) modelsEl.value = (config.models || []).join(', ');
+      if (retentionEl) retentionEl.value = config.retention_days !== undefined ? config.retention_days : 7;
     } catch (e) {
       console.error('Failed to load export config:', e);
     }
@@ -677,13 +679,14 @@ function initGlobalConfigModal() {
       const interval = parseInt(document.getElementById('export-config-interval')?.value || '60', 10);
       const modelsStr = document.getElementById('export-config-models')?.value || '';
       const models = modelsStr.split(',').map(s => s.trim()).filter(s => s);
+      const retention = parseInt(document.getElementById('export-config-retention')?.value || '7', 10);
       
       if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = 'Saving...'; }
       try {
         const resp = await fetch('/api/export-config', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ enabled, interval_seconds: interval, models })
+          body: JSON.stringify({ enabled, interval_seconds: interval, models, retention_days: retention })
         });
         const result = await resp.json();
         if (result.error) {
