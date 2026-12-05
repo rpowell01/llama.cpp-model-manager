@@ -37,6 +37,7 @@ function init() {
     initChatModal();
     initKiloConfigModal();
     initGlobalConfigModal();
+    initAgentConfigModal();
 
    // Performance graph modal: wire up chart listeners and the toolbar button
    initPerformanceGraph();
@@ -980,6 +981,169 @@ function initGlobalConfigModal() {
 }
 
 window.openGlobalConfigModal = openGlobalConfigModal;
+
+// ──────────────────────────────────────────────────────────────
+// Agent Config Modal (with dropdown for multiple agents)
+// ──────────────────────────────────────────────────────────────
+function openAgentConfigModal(modelDataOrName, modelName) {
+  const modal = document.getElementById('agent-config-modal');
+  const contentEl = document.getElementById('agent-config-content');
+  const statusEl = document.getElementById('agent-config-status');
+  const reminderEl = document.getElementById('agent-config-reminder');
+  const modelIdEl = document.getElementById('agent-model-id');
+  const proxyUrlEl = document.getElementById('agent-proxy-url');
+  const selectEl = document.getElementById('agent-select');
+  const copyBtn = document.getElementById('agent-config-copy');
+  
+  if (!modal || !contentEl || !statusEl || !reminderEl || !modelIdEl || !proxyUrlEl || !selectEl) {
+    console.error('Agent config modal elements not found');
+    return;
+  }
+  
+  // Handle both calling conventions:
+  // 1. openAgentConfigModal(modelName) - called from tile button with just model name
+  // 2. openAgentConfigModal(modelData, modelName) - called from properties panel with full data
+  let modelData;
+  let resolvedModelName;
+  
+  if (typeof modelDataOrName === 'string') {
+    // Called with just model name - look up data from state
+    resolvedModelName = modelDataOrName;
+    modelData = state.currentModelRows?.find(r => r.model === resolvedModelName);
+    if (!modelData) {
+      console.warn('Model data not found for:', resolvedModelName);
+      modelData = { port: 8080 };
+    }
+  } else {
+    // Called with modelData and modelName
+    modelData = modelDataOrName;
+    resolvedModelName = modelName;
+  }
+  
+  // Reset modal state
+  contentEl.textContent = '';
+  statusEl.textContent = '';
+  reminderEl.style.display = 'none';
+  reminderEl.textContent = '';
+  
+  // Set model ID (read-only)
+  modelIdEl.value = resolvedModelName;
+  
+  // Set proxy URL from model's mnemonic proxy port (if enabled) or llama.cpp port (if not)
+  const mnemonicProxyEnabled = modelData.mnemonic_proxy?.enabled || false;
+  const proxyPort = mnemonicProxyEnabled
+    ? (modelData.mnemonic_proxy?.port || 8096)
+    : (modelData.port || 8080);
+  const host = state.HOST || 'localhost';
+  proxyUrlEl.value = `http://${host}:${proxyPort}`;
+  
+  // Update label to indicate source
+  const proxyUrlLabel = document.querySelector('label[for="agent-proxy-url"]');
+  if (proxyUrlLabel) {
+    proxyUrlLabel.textContent = mnemonicProxyEnabled
+      ? 'Mnemonic Proxy URL (auto-filled from model\'s proxy port)'
+      : 'llama.cpp Server URL (mnemonic proxy not enabled)';
+  }
+  
+  // Populate agent dropdown
+  if (typeof window.ProxyAgentConfig !== 'undefined' && window.ProxyAgentConfig.getSupportedAgents) {
+    const agents = window.ProxyAgentConfig.getSupportedAgents();
+    selectEl.innerHTML = '<option value="">-- Select an agent --</option>' +
+      agents.map(a => `<option value="${a.type}">${a.name} (${a.description})</option>`).join('');
+  }
+  
+  // Handle agent selection change
+  function updateConfig() {
+    const agentType = selectEl.value;
+    if (!agentType) {
+      contentEl.textContent = '';
+      reminderEl.style.display = 'none';
+      return;
+    }
+    
+    try {
+      const proxyUrl = proxyUrlEl.value;
+      const modelId = resolvedModelName;
+      const context = modelData.ctx_size;
+      const mmproj = modelData.mmproj;
+      
+      const result = window.ProxyAgentConfig.generateConfig(agentType, proxyUrl, modelId, context, mmproj);
+      
+      contentEl.textContent = result.config;
+      
+      // Show reminder
+      reminderEl.textContent = result.reminder;
+      reminderEl.style.display = 'block';
+      
+      statusEl.textContent = `Generated ${result.agentName} configuration`;
+      statusEl.style.color = 'var(--green)';
+    } catch (err) {
+      console.error('Error generating agent config:', err);
+      contentEl.textContent = 'Error generating configuration: ' + err.message;
+      statusEl.textContent = 'Error: ' + err.message;
+      statusEl.style.color = 'var(--red)';
+      reminderEl.style.display = 'none';
+    }
+  }
+  
+  selectEl.onchange = updateConfig;
+  
+  // Copy button handler
+  copyBtn.onclick = async () => {
+    const content = contentEl.textContent;
+    if (!content) return;
+    try {
+      await navigator.clipboard.writeText(content);
+      const originalText = copyBtn.textContent;
+      copyBtn.textContent = 'Copied!';
+      copyBtn.style.background = 'var(--green)';
+      setTimeout(() => {
+        copyBtn.textContent = originalText;
+        copyBtn.style.background = '';
+      }, 1500);
+    } catch (err) {
+      // Fallback for older browsers
+      try {
+        const textArea = document.createElement('textarea');
+        textArea.value = content;
+        textArea.style.position = 'fixed';
+        textArea.style.opacity = '0';
+        document.body.appendChild(textArea);
+        textArea.select();
+        const successful = document.execCommand('copy');
+        if (successful) {
+          const originalText = copyBtn.textContent;
+          copyBtn.textContent = 'Copied!';
+          setTimeout(() => {
+            copyBtn.textContent = originalText;
+          }, 1500);
+        } else {
+          throw new Error('Copy command failed');
+        }
+      } catch (e) {
+        alert('Failed to copy to clipboard. Please copy manually.');
+      }
+      if (textArea && textArea.parentNode) {
+        document.body.removeChild(textArea);
+      }
+    }
+  };
+  
+  ModalManager.open('agent-config-modal');
+}
+
+function initAgentConfigModal() {
+  const closeBtn = document.getElementById('agent-config-close');
+  if (closeBtn) {
+    closeBtn.addEventListener('click', () => ModalManager.close('agent-config-modal'));
+  }
+
+  ModalManager.register('agent-config-modal', () => {
+    // Cleanup handler for when modal closes
+  });
+}
+
+window.openAgentConfigModal = openAgentConfigModal;
 
 // ──────────────────────────────────────────────────────────────
 // Restore Chat Inputs
