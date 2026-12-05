@@ -4,6 +4,7 @@
 
 import { he, logHtml } from './core.js';
 import { refresh } from './model-manager.js';
+import { state } from './state.js';
 
 /**
  * Generate a unique model name from filename
@@ -80,9 +81,9 @@ async function promptDeleteModel(model) {
     return;
   }
   // Clear any starting interval for this model to prevent memory leaks
-  if (startingIntervals[model]) {
-    clearInterval(startingIntervals[model]);
-    delete startingIntervals[model];
+  if (state.startingIntervals[model]) {
+    clearInterval(state.startingIntervals[model]);
+    delete state.startingIntervals[model];
   }
   const deleteFiles = confirm(`Also delete the GQUF file on disk?`);
   try {
