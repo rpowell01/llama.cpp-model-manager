@@ -235,9 +235,9 @@ editor_model: {model_id}
         description: 'Kilo Code AI coding assistant',
         configFile: '~/.kilo/kilo.jsonc',
         jsonc: `{
-  // Mnemonic Proxy configuration for Kilo Code
-  "mnemonic": {
-    "name": "mnemonic-proxy",
+  // {proxy_label} configuration for Kilo Code
+  "{provider_label}": {
+    "name": "{provider_label}",
     "npm": "@ai-sdk/openai-compatible",
     "options": {
       "baseURL": "{proxy_url}/v1",
@@ -343,6 +343,12 @@ function generateConfig(agentType, proxyUrl, modelId, context, mmproj) {
     // Normalize proxy URL (ensure no trailing slash)
     const normalizedUrl = proxyUrl.replace(/\/$/, '');
     
+    // Detect whether we're using mnemonic proxy or llama.cpp directly
+    // Mnemonic proxy default port is 8096; llama.cpp default is 8080
+    const isMnemonicProxy = normalizedUrl.includes(':8096') || normalizedUrl.includes('mnemonic');
+    const proxyLabel = isMnemonicProxy ? 'mnemonic-proxy' : 'llama-proxy';
+    const proxyLabelDisplay = isMnemonicProxy ? 'Mnemonic Proxy' : 'llama.cpp';
+    
     // Calculate limits for kilo if context is provided
     let contextLimit = 131072;
     let inputLimit = 111411;
@@ -402,12 +408,17 @@ function generateConfig(agentType, proxyUrl, modelId, context, mmproj) {
     config = replaceAll(config, '{context}', contextLimit);
     config = replaceAll(config, '{input_limit}', inputLimit);
     config = replaceAll(config, '{output_limit}', outputLimit);
+    // Replace proxy label placeholders
+    config = replaceAll(config, '{proxy_label}', proxyLabel);
+    config = replaceAll(config, '{provider_label}', proxyLabel);
     
     // Also replace in example
     let example = replaceAll(replaceAll(agent.example, '{proxy_url}', normalizedUrl), '{model_id}', modelId);
     example = replaceAll(example, '{context}', contextLimit);
     example = replaceAll(example, '{input_limit}', inputLimit);
     example = replaceAll(example, '{output_limit}', outputLimit);
+    example = replaceAll(example, '{proxy_label}', proxyLabel);
+    example = replaceAll(example, '{provider_label}', proxyLabel);
     
     return {
         agentType,
