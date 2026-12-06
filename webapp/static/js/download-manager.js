@@ -188,10 +188,12 @@ async function downloadModel(model, force = false, repo = null) {
              tile.insertAdjacentHTML('beforeend', progressHtml);
            }
          }
-      // Small delay to ensure progress bar is rendered before SSE starts
-      setTimeout(() => {
-        startProgressListener(model);
-      }, 50);
+       // Small delay to ensure progress bar is rendered before SSE starts
+       setTimeout(() => {
+         // Use data.model (returned by API) for progress listener, as it may differ
+         // from the original model parameter (e.g., for variants)
+         startProgressListener(data.model);
+       }, 50);
       return;
     }
 

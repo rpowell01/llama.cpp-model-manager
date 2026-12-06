@@ -40,6 +40,21 @@ def api_add_model():
         return jsonify({"error": "port and expected_size must be integers"}), 400
     # Normalize name: lowercase and replace spaces with hyphens for consistency with filesystem
     normalized_name = data["name"].strip().lower().replace(" ", "-")
+    # Check if model already exists (case-insensitive) to provide better error message
+    models = get_models()
+    existing_key = None
+    for k in models:
+        if k.lower() == normalized_name.lower():
+            existing_key = k
+            break
+    
+    if existing_key:
+        # Model exists - suggest using "Add Variant" button on the existing model's tile
+        return jsonify({
+            "error": f"Model '{normalized_name}' already exists. To add a different quantization/variant of this model, use the 'Add Variant' button (➕) on the model's tile instead.",
+            "existing_model": existing_key
+        }), 409
+    
     success = add_model_entry(
         name=normalized_name,
         repo=data["repo"].strip(),
@@ -137,7 +152,7 @@ def api_add_model():
     custom_header_value=str(data.get("custom_header_value", DEFAULTS.get("custom_header_value", ""))),
     )
     if not success:
-        return jsonify({"error": f"Model '{normalized_name}' already exists or failed to add"}), 409
+        return jsonify({"error": f"Model '{normalized_name}' failed to add"}), 409
     return jsonify({"status": "model added", "name": normalized_name})
 
 

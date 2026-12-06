@@ -156,6 +156,25 @@ document.addEventListener('DOMContentLoaded', function () {
         }
       });
       
+      // Defensive: ensure name field is populated (fallback to repo or filename)
+      if (!data.name || data.name.trim() === '') {
+        const repo = data.repo || '';
+        const filename = data.filename || '';
+        if (repo) {
+          // Use the model ID from repo (e.g., "bartowski/phi-4-GGUF" -> "phi-4-GGUF")
+          data.name = repo.split('/').pop() || repo;
+        } else if (filename) {
+          // Generate from filename
+          let baseName = filename;
+          if (baseName.toLowerCase().endsWith('.gguf')) {
+            baseName = baseName.slice(0, -5);
+          }
+          data.name = baseName.replace(/[_-]/g, ' ');
+        } else {
+          data.name = 'unnamed-model';
+        }
+      }
+      
       const submitBtn = e.target.querySelector('button[type="submit"]');
       submitBtn.disabled = true;
       submitBtn.textContent = 'Adding…';

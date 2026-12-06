@@ -362,7 +362,7 @@ def api_download_status():
         return response
 
 
-@downloads_bp.route("/api/download-stream/<model_name>")
+@downloads_bp.route("/api/download-stream/<path:model_name>")
 def api_download_stream(model_name: str):
     from urllib.parse import unquote
     model_name = unquote(model_name)
