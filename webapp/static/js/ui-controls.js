@@ -4411,33 +4411,11 @@ async function showProxyMetrics(model) {
       if (metricData && metricData.length > 0) {
         value = km.format(metricData[0].value);
       }
-      const tooltip = km.tooltip ? `
-        <div class="metric-tooltip" style="
-          position: absolute;
-          bottom: 100%;
-          left: 50%;
-          transform: translateX(-50%);
-          margin-bottom: 8px;
-          padding: 0.5rem 0.75rem;
-          background: var(--surface);
-          color: var(--text);
-          border: 1px solid var(--surface3);
-          border-radius: 6px;
-          font-size: 0.75rem;
-          line-height: 1.4;
-          white-space: normal;
-          max-width: 280px;
-          z-index: 10;
-          box-shadow: 0 4px 12px rgba(0,0,0,0.3);
-          opacity: 0;
-          visibility: hidden;
-          transition: opacity 0.15s ease, visibility 0.15s ease;
-          pointer-events: none;
-        ">${he(km.tooltip)}</div>
-      ` : '';
+      // Use native title attribute for tooltip (not clipped by modal overflow)
+      const tooltipAttr = km.tooltip ? ` title="${he(km.tooltip).replace(/"/g, '&quot;')}"` : '';
       html += `
-        <div class="metric-card" style="background: var(--surface2); border-radius: 8px; padding: 1rem; border: 1px solid var(--surface3); position: relative;">
-          <div style="font-size: 0.75rem; color: var(--text2); text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 0.25rem;">${he(km.label)}${tooltip}</div>
+        <div class="metric-card" style="background: var(--surface2); border-radius: 8px; padding: 1rem; border: 1px solid var(--surface3);"${tooltipAttr}>
+          <div style="font-size: 0.75rem; color: var(--text2); text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 0.25rem;">${he(km.label)}</div>
           <div style="font-size: 1.5rem; font-weight: 600; color: var(--text); font-family: monospace;">${he(value)}</div>
         </div>
       `;
@@ -4496,33 +4474,11 @@ async function showProxyMetrics(model) {
         <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 0.5rem;">
           ${strataMetrics.map(sm => {
             const val = sm.value?.toLocaleString() || 'N/A';
-            const tooltip = sm.tooltip ? `
-              <div class="metric-tooltip" style="
-                position: absolute;
-                bottom: 100%;
-                left: 50%;
-                transform: translateX(-50%);
-                margin-bottom: 8px;
-                padding: 0.5rem 0.75rem;
-                background: var(--surface);
-                color: var(--text);
-                border: 1px solid var(--surface3);
-                border-radius: 6px;
-                font-size: 0.75rem;
-                line-height: 1.4;
-                white-space: normal;
-                max-width: 280px;
-                z-index: 10;
-                box-shadow: 0 4px 12px rgba(0,0,0,0.3);
-                opacity: 0;
-                visibility: hidden;
-                transition: opacity 0.15s ease, visibility 0.15s ease;
-                pointer-events: none;
-              ">${he(sm.tooltip)}</div>
-            ` : '';
+            // Use native title attribute for tooltip (not clipped by modal overflow)
+            const tooltipAttr = sm.tooltip ? ` title="${he(sm.tooltip).replace(/"/g, '&quot;')}"` : '';
             return `
-              <div class="metric-card" style="background: var(--surface); border-radius: 6px; padding: 0.75rem; text-align: center; border: 1px solid var(--surface3); position: relative;">
-                <div style="font-size: 0.7rem; color: var(--text2); text-transform: uppercase; margin-bottom: 0.25rem;">${he(sm.label)}${tooltip}</div>
+              <div class="metric-card" style="background: var(--surface); border-radius: 6px; padding: 0.75rem; text-align: center; border: 1px solid var(--surface3);"${tooltipAttr}>
+                <div style="font-size: 0.7rem; color: var(--text2); text-transform: uppercase; margin-bottom: 0.25rem;">${he(sm.label)}</div>
                 <div style="font-size: 1.75rem; font-weight: 700; color: ${sm.color}; font-family: monospace;">${he(val)}</div>
               </div>
             `;
@@ -4705,35 +4661,6 @@ async function showProxyMetrics(model) {
   // Create modal
   const modalHtml = `
     <div id="proxy-metrics-modal" class="modal-overlay" style="display: flex; position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.5); z-index: 1500; align-items: center; justify-content: center;" aria-hidden="false">
-      <style>
-        /* Tooltip styles for metric cards */
-        .metric-tooltip {
-          position: absolute;
-          bottom: 100%;
-          left: 50%;
-          transform: translateX(-50%);
-          margin-bottom: 8px;
-          padding: 0.5rem 0.75rem;
-          background: var(--surface);
-          color: var(--text);
-          border: 1px solid var(--surface3);
-          border-radius: 6px;
-          font-size: 0.75rem;
-          line-height: 1.4;
-          white-space: normal;
-          max-width: 280px;
-          z-index: 10;
-          box-shadow: 0 4px 12px rgba(0,0,0,0.3);
-          opacity: 0;
-          visibility: hidden;
-          transition: opacity 0.15s ease, visibility 0.15s ease;
-          pointer-events: none;
-        }
-        .metric-card:hover .metric-tooltip {
-          opacity: 1;
-          visibility: visible;
-        }
-      </style>
       <div class="modal-content" style="background: var(--surface); border: 1px solid var(--surface2); border-radius: 12px; max-width: 1100px; width: 95%; height: 85vh; max-height: 85vh; overflow: hidden; padding: 1.5rem; box-shadow: 0 8px 32px rgba(0,0,0,0.3); display: flex; flex-direction: column;">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; flex-wrap: wrap; gap: 0.5rem;">
           <div style="display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap;">
