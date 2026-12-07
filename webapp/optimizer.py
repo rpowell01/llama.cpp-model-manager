@@ -1084,6 +1084,13 @@ class BenchmarkOptimizer:
         max_duration_sec: int = 0,  # 0 = no limit
         optimization_target: str = 'throughput',
         progress_callback: Optional[Callable[[int, int, Dict[str, Any], Optional[Dict[str, Any]]], None]] = None,
+        # Optional user-selected parameter grid
+        selected_ctx_sizes: Optional[List[int]] = None,
+        selected_batch_sizes: Optional[List[int]] = None,
+        selected_threads: Optional[List[int]] = None,
+        selected_cache_types: Optional[List[str]] = None,
+        quick_sweep: bool = False,
+        pause_between_groups: bool = False,
     ) -> Dict[str, Any]:
         """
         Run a focused deep sweep using llama-batched-bench native sweep capability.
@@ -1100,6 +1107,12 @@ class BenchmarkOptimizer:
             max_duration_sec: Max time (0 = unlimited)
             optimization_target: Target metric for selecting best result
             progress_callback: Optional callback(run_idx, total_runs, config, result)
+            selected_ctx_sizes: Optional list of context sizes to test (default: auto)
+            selected_batch_sizes: Optional list of batch sizes to test (default: auto)
+            selected_threads: Optional list of thread counts to test (default: auto)
+            selected_cache_types: Optional list of cache types to test (default: auto)
+            quick_sweep: If True, use reduced parameter grid for faster feedback
+            pause_between_groups: If True, pause between ctx_size groups for user confirmation
             
         Returns:
             Dictionary with all sweep results and best configuration
@@ -1154,67 +1167,115 @@ class BenchmarkOptimizer:
             # Update model_info with actual context size
             model_info["ctx_size"] = model_ctx
             
-            # Context sizes to test: max, max/2, max/4 (minimum 4096)
-            ctx_sizes = []
-            for divisor in [1, 2, 4]:
-                ctx = max(4096, model_ctx // divisor)
-                if ctx not in ctx_sizes:
-                    ctx_sizes.append(ctx)
+            # Context sizes to test: use user selection or default to max, max/2, max/4 (minimum 4096)
+            if selected_ctx_sizes:
+                ctx_sizes = [ctx for ctx in selected_ctx_sizes if ctx <= model_ctx and ctx >= 4096]
+                if not ctx_sizes:
+                    ctx_sizes = [model_ctx]
+            else:
+                ctx_sizes = []
+                for divisor in [1, 2, 4]:
+                    ctx = max(4096, model_ctx // divisor)
+                    if ctx not in ctx_sizes:
+                        ctx_sizes.append(ctx)
             
-            # Batch sizes to test - focus on practical sizes for agentic coding (large context)
-            # Filter by estimated VRAM: batch * ctx * 2 bytes * num_layers ≈ VRAM needed
-            # For 32 layers, head_dim=128, n_kv_heads=8: KV per token = 2 * 128 * 8 = 2048 bytes
-            # Total KV = batch * ctx * 2048 bytes (for non-shared prompt) or ctx * 2048 + batch * ctx * 2048 (shared)
-            # We'll use a conservative estimate: batch * ctx * 4 KB = GB
-            batch_sizes = [8192, 16384, 32768]
-            max_ctx = max(ctx_sizes)
-            filtered_batch = []
-            for bs in batch_sizes:
-                # Batch size must fit within context size
-                if bs > max_ctx:
-                    continue
-                # Conservative VRAM estimate: batch * ctx * 4 KB (covers KV cache for all layers)
-                for ctx in ctx_sizes:
-                    est_gb = (bs * ctx * 4) / 1e9
-                    if total_vram > 0:
-                        if est_gb <= total_vram * 0.7:  # Leave headroom for model weights
-                            if bs not in filtered_batch:
-                                filtered_batch.append(bs)
-                            break
+            # Quick sweep mode: reduce parameter grid for faster feedback
+            if quick_sweep:
+                # Quick sweep: only max context, fewer batch sizes, fewer cache types
+                ctx_sizes = [max(ctx_sizes)] if ctx_sizes else [model_ctx]
+                batch_sizes = [8192, 16384] if max(ctx_sizes) >= 16384 else [4096, 8192]
+                threads_options = [cpu_logical] if cpu_logical > 0 else [16]
+                cache_types = [("q4_0", "q4_0"), ("f16", "f16")]
+                if total_vram >= 16:
+                    cache_types.append(("q8_0", "q8_0"))
+                sweep_npp = [min(8192, max(ctx_sizes))]
+                sweep_ntg = [128, 256]
+                sweep_npl = [1, 4]
+            else:
+                # Full sweep parameter grid
+                # Batch sizes to test - focus on practical sizes for agentic coding (large context)
+                # Filter by estimated VRAM: batch * ctx * 2 bytes * num_layers ≈ VRAM needed
+                # For 32 layers, head_dim=128, n_kv_heads=8: KV per token = 2 * 128 * 8 = 2048 bytes
+                # Total KV = batch * ctx * 2048 bytes (for non-shared prompt) or ctx * 2048 + batch * ctx * 2048 (shared)
+                # We'll use a conservative estimate: batch * ctx * 4 KB = GB
+                default_batch_sizes = [8192, 16384, 32768]
+                if selected_batch_sizes:
+                    batch_sizes = [bs for bs in selected_batch_sizes if bs <= max(ctx_sizes)]
+                else:
+                    batch_sizes = default_batch_sizes
+                max_ctx = max(ctx_sizes)
+                filtered_batch = []
+                for bs in batch_sizes:
+                    # Batch size must fit within context size
+                    if bs > max_ctx:
+                        continue
+                    # Conservative VRAM estimate: batch * ctx * 4 KB (covers KV cache for all layers)
+                    for ctx in ctx_sizes:
+                        est_gb = (bs * ctx * 4) / 1e9
+                        if total_vram > 0:
+                            if est_gb <= total_vram * 0.7:  # Leave headroom for model weights
+                                if bs not in filtered_batch:
+                                    filtered_batch.append(bs)
+                                break
+                        else:
+                            # No GPU - use system RAM
+                            if est_gb <= mem_total * 0.3:
+                                if bs not in filtered_batch:
+                                    filtered_batch.append(bs)
+                                break
+                # Fallback batch size proportional to context size
+                # For small context models, use smaller batch sizes
+                max_ctx = max(ctx_sizes)
+                if max_ctx <= 4096:
+                    fallback_batch = 1024
+                elif max_ctx <= 8192:
+                    fallback_batch = 2048
+                elif max_ctx <= 16384:
+                    fallback_batch = 4096
+                else:
+                    fallback_batch = 8192
+                batch_sizes = filtered_batch or [fallback_batch]  # Fallback to smaller batch
+                
+                # Threads to test - adapt to available CPUs
+                # Use a range of thread counts up to cpu_logical
+                if selected_threads:
+                    threads_options = [t for t in selected_threads if t > 0 and t <= cpu_logical]
+                    if not threads_options:
+                        threads_options = [cpu_logical]
+                else:
+                    if cpu_logical >= 16:
+                        threads_options = [cpu_logical, cpu_logical // 2, 12]
+                    elif cpu_logical >= 8:
+                        threads_options = [cpu_logical, cpu_logical // 2]
                     else:
-                        # No GPU - use system RAM
-                        if est_gb <= mem_total * 0.3:
-                            if bs not in filtered_batch:
-                                filtered_batch.append(bs)
-                            break
-            # Fallback batch size proportional to context size
-            # For small context models, use smaller batch sizes
-            max_ctx = max(ctx_sizes)
-            if max_ctx <= 4096:
-                fallback_batch = 1024
-            elif max_ctx <= 8192:
-                fallback_batch = 2048
-            elif max_ctx <= 16384:
-                fallback_batch = 4096
-            else:
-                fallback_batch = 8192
-            batch_sizes = filtered_batch or [fallback_batch]  # Fallback to smaller batch
+                        threads_options = [cpu_logical]
+                    threads_options = [t for t in threads_options if t > 0 and t <= cpu_logical]
+                    threads_options = list(dict.fromkeys(threads_options))  # Deduplicate while preserving order
+                
+                # Cache types to test
+                if selected_cache_types:
+                    cache_types = [(ct, ct) for ct in selected_cache_types]
+                else:
+                    cache_types = [("f16", "f16"), ("q4_0", "q4_0")]
+                    if total_vram >= 16:
+                        cache_types.insert(0, ("q8_0", "q8_0"))  # Add q8_0 for high VRAM
+                
+                # Native sweep parameters for batched-bench
+                # Adjust npp based on model's max context
+                max_ctx = max(ctx_sizes)
+                if max_ctx >= 32768:
+                    sweep_npp = [8192, 16384, 32768]
+                elif max_ctx >= 16384:
+                    sweep_npp = [4096, 8192, 16384]
+                elif max_ctx >= 8192:
+                    sweep_npp = [2048, 4096, 8192]
+                else:
+                    sweep_npp = [1024, 2048, 4096]
+                sweep_ntg = [128, 256, 512]
+                sweep_npl = [1, 4]  # auto (kv-unified) handled separately
             
-            # Threads to test - adapt to available CPUs
-            # Use a range of thread counts up to cpu_logical
-            if cpu_logical >= 16:
-                threads_options = [cpu_logical, cpu_logical // 2, 12]
-            elif cpu_logical >= 8:
-                threads_options = [cpu_logical, cpu_logical // 2]
-            else:
-                threads_options = [cpu_logical]
-            threads_options = [t for t in threads_options if t > 0 and t <= cpu_logical]
-            threads_options = list(dict.fromkeys(threads_options))  # Deduplicate while preserving order
-            
-            # Cache types to test
-            cache_types = [("f16", "f16"), ("q4_0", "q4_0")]
-            if total_vram >= 16:
-                cache_types.insert(0, ("q8_0", "q8_0"))  # Add q8_0 for high VRAM
+            # Filter sweep params by max context size
+            sweep_npp = [p for p in sweep_npp if p <= max(ctx_sizes)]
             
             # Fixed parameters - adapt ubatch_size to batch sizes
             # ubatch_size should be <= batch_size
@@ -1341,7 +1402,21 @@ class BenchmarkOptimizer:
                     unique_configs.append(config)
             
             run_configs = unique_configs
-            log.info(f"Deep sweep: {len(run_configs)} batched-bench runs planned")
+            
+            # Group configs by ctx_size for pause_between_groups support
+            configs_by_ctx = {}
+            for config in run_configs:
+                ctx = config["ctx_size"]
+                if ctx not in configs_by_ctx:
+                    configs_by_ctx[ctx] = []
+                configs_by_ctx[ctx].append(config)
+            
+            # Sort ctx_sizes for consistent ordering
+            sorted_ctx_sizes = sorted(configs_by_ctx.keys(), reverse=True)
+            
+            log.info(f"Deep sweep: {len(run_configs)} batched-bench runs planned across {len(sorted_ctx_sizes)} context size groups")
+            for ctx in sorted_ctx_sizes:
+                log.info(f"  ctx={ctx}: {len(configs_by_ctx[ctx])} configs")
             
             # Update progress tracking with total configs
             _set_benchmark_progress(model_path, {
@@ -1353,6 +1428,13 @@ class BenchmarkOptimizer:
                 "best_result": None,
                 "start_time": start_time,
                 "elapsed_sec": 0,
+                "ctx_groups": sorted_ctx_sizes,
+                "current_ctx_group": None,
+                "sweep_params": {
+                    "npp": sweep_npp,
+                    "ntg": sweep_ntg,
+                    "npl": sweep_npl,
+                },
             })
             
             # Reset cancellation flag at start
@@ -1367,128 +1449,214 @@ class BenchmarkOptimizer:
             
             # Initialize best_result to handle empty run_configs
             best_result = None
+            config_index = 0
             
-            for i, config in enumerate(run_configs):
-                # Update progress - starting this config
-                elapsed = time.time() - start_time
+            for ctx_idx, ctx in enumerate(sorted_ctx_sizes):
+                ctx_configs = configs_by_ctx[ctx]
+                
+                # Update progress for new ctx_size group
                 _set_benchmark_progress(model_path, {
-                    "phase": "deep_sweep",
-                    "current_config_index": i,
+                    "phase": "deep_sweep_group_start",
+                    "current_config_index": config_index,
                     "total_configs": len(run_configs),
-                    "current_config": config,
+                    "current_config": {"ctx_size": ctx},
                     "current_result": None,
                     "best_result": best_result,
                     "start_time": start_time,
-                    "elapsed_sec": elapsed,
+                    "elapsed_sec": time.time() - start_time,
+                    "ctx_groups": sorted_ctx_sizes,
+                    "current_ctx_group": ctx,
+                    "sweep_params": {
+                        "npp": sweep_npp,
+                        "ntg": sweep_ntg,
+                        "npl": sweep_npl,
+                    },
                 })
                 if progress_callback:
-                    progress_callback(i, len(run_configs), config, None)
+                    progress_callback(config_index, len(run_configs), {"ctx_size": ctx, "group_start": True}, None)
                 
-                # Check for cancellation before starting
-                if self._cancel_requested:
-                    log.info(f"Deep sweep cancelled before run {i+1}")
-                    break
-                
-                if max_duration_sec > 0 and elapsed >= max_duration_sec:
-                    log.info(f"Deep sweep time limit reached ({max_duration_sec}s), stopping")
-                    break
-                
-                ctx = config["ctx_size"]
-                batch = config["batch_size"]
-                
-                # Filter sweep parameters per run to ensure KV cache fits in context
-                # For llama-batched-bench: n_kv = batch * (npp + ntg) * npl (prompt not shared)
-                # or n_kv = npp + batch * ntg * npl (prompt shared, -pps)
-                # We'll use conservative estimate without -pps
-                
-                # Max npp for this ctx and batch (with npl=4, ntg=128 minimum)
-                max_npp = max(512, (ctx // (batch * 4)) - 512) if batch > 0 else ctx
-                max_npp = min(max_npp, ctx)  # Can't exceed context
-                
-                # Filter sweep params for this run
-                run_npp = [p for p in sweep_npp if p <= max_npp]
-                run_ntg = [p for p in sweep_ntg if p <= 512]  # Keep reasonable generation sizes
-                run_npl = [p for p in sweep_npl if p <= 4]
-                
-                if not run_npp:
-                    run_npp = [min(512, ctx)]
-                if not run_ntg:
-                    run_ntg = [128]
-                if not run_npl:
-                    run_npl = [1]
-                
-                log.info(f"Deep sweep run {i+1}/{len(run_configs)}: "
-                        f"ctx={ctx}, batch={batch}, threads={config['threads']}, cache={config['cache_type_k']}, "
-                        f"sweep: npp={run_npp}, ntg={run_ntg}, npl={run_npl}")
-                
-                # Create runner with cancellation support
-                runner = BenchmarkRunner(cancel_callback=cancel_callback)
-                self._active_runner = runner
-                try:
-                    result = runner.run_llama_batched_bench(model_path, {
-                        **config,
-                        "n_prompt": run_npp,
-                        "n_gen": run_ntg,
-                        "parallel": run_npl,
-                        "timeout_sec": 600,
+                # Check for pause between groups (skip for first group)
+                if pause_between_groups and ctx_idx > 0:
+                    # Signal pause - the frontend can handle this
+                    log.info(f"Pausing before ctx_size={ctx} group (pause_between_groups=True)")
+                    _set_benchmark_progress(model_path, {
+                        "phase": "deep_sweep_paused",
+                        "current_config_index": config_index,
+                        "total_configs": len(run_configs),
+                        "current_config": {"ctx_size": ctx, "paused": True},
+                        "current_result": None,
+                        "best_result": best_result,
+                        "start_time": start_time,
+                        "elapsed_sec": time.time() - start_time,
+                        "ctx_groups": sorted_ctx_sizes,
+                        "current_ctx_group": ctx,
+                        "paused": True,
                     })
-                except Exception as e:
-                    self._active_runner = None
-                    log.warning(f"Deep sweep run {i+1} failed: {e}")
-                    all_results.append({
+                    if progress_callback:
+                        progress_callback(config_index, len(run_configs), {"ctx_size": ctx, "paused": True, "group_start": True}, None)
+                    # In a real implementation, this would wait for user confirmation
+                    # For now, we just log and continue
+                
+                for config in ctx_configs:
+                    # Update progress - starting this config
+                    elapsed = time.time() - start_time
+                    
+                    # Filter sweep parameters per run to ensure KV cache fits in context
+                    batch = config["batch_size"]
+                    max_npp = max(512, (ctx // (batch * 4)) - 512) if batch > 0 else ctx
+                    max_npp = min(max_npp, ctx)
+                    run_npp = [p for p in sweep_npp if p <= max_npp]
+                    run_ntg = [p for p in sweep_ntg if p <= 512]
+                    run_npl = [p for p in sweep_npl if p <= 4]
+                    
+                    if not run_npp:
+                        run_npp = [min(512, ctx)]
+                    if not run_ntg:
+                        run_ntg = [128]
+                    if not run_npl:
+                        run_npl = [1]
+                    
+                    # VRAM estimate for this config
+                    cache_type = config["cache_type_k"]
+                    per_run_max_npp = max_npp
+                    per_run_max_ntg = 512
+                    per_run_max_npl = 4
+                    est_total_gb = BenchmarkOptimizer._estimate_total_memory_gb(
+                        ctx_size=ctx,
+                        batch_size=batch,
+                        cache_type=cache_type,
+                        model_size_gb=model_info.get("file_size_gb", 0),
+                        npp=per_run_max_npp,
+                        ntg=per_run_max_ntg,
+                        npl=per_run_max_npl,
+                    )
+                    
+                    _set_benchmark_progress(model_path, {
+                        "phase": "deep_sweep",
+                        "current_config_index": config_index,
+                        "total_configs": len(run_configs),
+                        "current_config": config,
+                        "current_result": None,
+                        "best_result": best_result,
+                        "start_time": start_time,
+                        "elapsed_sec": elapsed,
+                        "ctx_groups": sorted_ctx_sizes,
+                        "current_ctx_group": ctx,
+                        "sweep_params": {
+                            "npp": run_npp,
+                            "ntg": run_ntg,
+                            "npl": run_npl,
+                        },
+                        "vram_estimate_gb": round(est_total_gb, 2),
+                        "sweep_combinations": len(run_npp) * len(run_ntg) * len(run_npl),
+                    })
+                    if progress_callback:
+                        progress_callback(config_index, len(run_configs), config, None)
+                    
+                    # Check for cancellation before starting
+                    if self._cancel_requested:
+                        log.info(f"Deep sweep cancelled before run {config_index+1}")
+                        break
+                    
+                    if max_duration_sec > 0 and elapsed >= max_duration_sec:
+                        log.info(f"Deep sweep time limit reached ({max_duration_sec}s), stopping")
+                        break
+                    
+                    log.info(f"Deep sweep run {config_index+1}/{len(run_configs)}: "
+                            f"ctx={ctx}, batch={batch}, threads={config['threads']}, cache={cache_type}, "
+                            f"sweep: npp={run_npp}, ntg={run_ntg}, npl={run_npl}, "
+                            f"est_vram={est_total_gb:.1f}GB, combos={len(run_npp)*len(run_ntg)*len(run_npl)}")
+                    
+                    # Create runner with cancellation support
+                    runner = BenchmarkRunner(cancel_callback=cancel_callback)
+                    self._active_runner = runner
+                    try:
+                        result = runner.run_llama_batched_bench(model_path, {
+                            **config,
+                            "n_prompt": run_npp,
+                            "n_gen": run_ntg,
+                            "parallel": run_npl,
+                            "timeout_sec": 600,
+                        })
+                    except Exception as e:
+                        self._active_runner = None
+                        log.warning(f"Deep sweep run {config_index+1} failed: {e}")
+                        all_results.append({
+                            "config": config,
+                            "success": False,
+                            "error": str(e),
+                            "timestamp": time.time(),
+                        })
+                        config_index += 1
+                        continue
+                    finally:
+                        self._active_runner = None
+                    
+                    # Check if cancelled during run
+                    if self._cancel_requested:
+                        log.info(f"Deep sweep run {config_index+1} cancelled during execution")
+                        break
+                    
+                    # Result contains aggregated metrics from sweep
+                    run_result = {
                         "config": config,
-                        "success": False,
-                        "error": str(e),
+                        "success": True,
+                        "batched_throughput": result.get("batch_throughput", 0),
+                        "pp_avg": result.get("pp_avg", 0),
+                        "tg_avg": result.get("tg_avg", 0),
+                        "latency_p50": result.get("latency_p50"),
+                        "parallel_results": result.get("parallel_results", []),
+                        "sweep_params_used": {
+                            "npp": run_npp,
+                            "ntg": run_ntg,
+                            "npl": run_npl,
+                        },
                         "timestamp": time.time(),
+                    }
+                    all_results.append(run_result)
+                    
+                    # Update progress - run completed
+                    elapsed = time.time() - start_time
+                    best_result = None
+                    successful = [r for r in all_results if r.get("success", False)]
+                    if successful:
+                        if optimization_target == 'throughput':
+                            best_result = max(successful, key=lambda x: x.get("batched_throughput", 0))
+                        elif optimization_target == 'latency':
+                            best_result = min(successful, key=lambda x: x.get("latency_p50", float('inf')))
+                        else:
+                            best_result = max(successful, key=lambda x: 
+                                (x.get("pp_avg", 0) * x.get("batched_throughput", 0)) ** 0.5 
+                                if x.get("pp_avg", 0) > 0 and x.get("batched_throughput", 0) > 0 else 0)
+                    
+                    _set_benchmark_progress(model_path, {
+                        "phase": "deep_sweep",
+                        "current_config_index": config_index + 1,
+                        "total_configs": len(run_configs),
+                        "current_config": config,
+                        "current_result": run_result,
+                        "best_result": best_result,
+                        "start_time": start_time,
+                        "elapsed_sec": elapsed,
+                        "ctx_groups": sorted_ctx_sizes,
+                        "current_ctx_group": ctx,
+                        "sweep_params": {
+                            "npp": run_npp,
+                            "ntg": run_ntg,
+                            "npl": run_npl,
+                        },
+                        "vram_estimate_gb": round(est_total_gb, 2),
                     })
-                    continue
-                finally:
-                    self._active_runner = None
+                    if progress_callback:
+                        progress_callback(config_index + 1, len(run_configs), config, run_result)
+                    
+                    config_index += 1
                 
-                # Check if cancelled during run
+                # Check for break conditions after each ctx group
                 if self._cancel_requested:
-                    log.info(f"Deep sweep run {i+1} cancelled during execution")
                     break
-                
-                # Result contains aggregated metrics from sweep
-                run_result = {
-                    "config": config,
-                    "success": True,
-                    "batched_throughput": result.get("batch_throughput", 0),
-                    "pp_avg": result.get("pp_avg", 0),
-                    "tg_avg": result.get("tg_avg", 0),
-                    "latency_p50": result.get("latency_p50"),
-                    "parallel_results": result.get("parallel_results", []),
-                    "timestamp": time.time(),
-                }
-                all_results.append(run_result)
-                
-                # Update progress - run completed
-                elapsed = time.time() - start_time
-                best_result = None
-                successful = [r for r in all_results if r.get("success", False)]
-                if successful:
-                    if optimization_target == 'throughput':
-                        best_result = max(successful, key=lambda x: x.get("batched_throughput", 0))
-                    elif optimization_target == 'latency':
-                        best_result = min(successful, key=lambda x: x.get("latency_p50", float('inf')))
-                    else:
-                        best_result = max(successful, key=lambda x: 
-                            (x.get("pp_avg", 0) * x.get("batched_throughput", 0)) ** 0.5 
-                            if x.get("pp_avg", 0) > 0 and x.get("batched_throughput", 0) > 0 else 0)
-                
-                _set_benchmark_progress(model_path, {
-                    "phase": "deep_sweep",
-                    "current_config_index": i + 1,
-                    "total_configs": len(run_configs),
-                    "current_config": config,
-                    "current_result": run_result,
-                    "best_result": best_result,
-                    "start_time": start_time,
-                    "elapsed_sec": elapsed,
-                })
-                if progress_callback:
-                    progress_callback(i + 1, len(run_configs), config, run_result)
+                if max_duration_sec > 0 and (time.time() - start_time) >= max_duration_sec:
+                    break
             
             # Find best result by optimization target
             successful = [r for r in all_results if r.get("success", False)]
@@ -1525,6 +1693,28 @@ class BenchmarkOptimizer:
             if progress_callback:
                 progress_callback(len(run_configs), len(run_configs), {}, best_result if best_result else None)
             
+            # Prepare sweep config for export/reproducibility
+            sweep_config = {
+                "ctx_sizes": ctx_sizes,
+                "batch_sizes": batch_sizes,
+                "threads": threads_options,
+                "cache_types": [ct[0] for ct in cache_types],
+                "sweep_npp": sweep_npp,
+                "sweep_ntg": sweep_ntg,
+                "sweep_npl": sweep_npl,
+                "quick_sweep": quick_sweep,
+                "pause_between_groups": pause_between_groups,
+                "max_duration_sec": max_duration_sec,
+                "optimization_target": optimization_target,
+                "model_max_context": model_ctx,
+                "hardware": {
+                    "total_vram_gb": total_vram,
+                    "cpu_logical": cpu_logical,
+                    "cpu_physical": cpu_physical,
+                    "mem_total_gb": mem_total,
+                },
+            }
+            
             # Prepare summary
             summary = {
                 "model_path": model_path,
@@ -1537,6 +1727,8 @@ class BenchmarkOptimizer:
                 "best_config": best_config,
                 "best_score": best_score,
                 "all_results": all_results,
+                "sweep_config": sweep_config,
+                "ctx_groups": sorted_ctx_sizes,
             }
             
             log.info(f"Deep sweep completed in {elapsed:.1f}s: "

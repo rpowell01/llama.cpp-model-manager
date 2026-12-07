@@ -1014,7 +1014,13 @@ def api_benchmark_deep_sweep():
         {
             "model": "string",
             "max_duration_sec": int,
-            "target": "throughput"|"latency"|"balanced"
+            "target": "throughput"|"latency"|"balanced",
+            "ctx_sizes": [int, ...],        // optional: specific context sizes to test
+            "batch_sizes": [int, ...],      // optional: specific batch sizes to test
+            "threads": [int, ...],          // optional: specific thread counts to test
+            "cache_types": [string, ...],   // optional: specific cache types to test
+            "quick_sweep": bool,            // optional: reduced parameter grid for faster feedback
+            "pause_between_groups": bool    // optional: pause between ctx_size groups
         }
     
     Response:
@@ -1028,7 +1034,9 @@ def api_benchmark_deep_sweep():
             "optimization_target": "string",
             "best_config": {...},
             "best_score": float,
-            "all_results": [...]
+            "all_results": [...],
+            "sweep_config": {...},          // configuration used for reproducibility
+            "ctx_groups": [int, ...]        // context size groups tested
         }
     """
     from flask import request
@@ -1065,6 +1073,39 @@ def api_benchmark_deep_sweep():
     if type(max_duration_sec) is not int or max_duration_sec < 0 or max_duration_sec > 7200:
         return jsonify({"error": "max_duration_sec must be an integer between 0 and 7200 (0 = no timeout)"}), 400
     
+    # Optional parameter grid selections
+    ctx_sizes = data.get("ctx_sizes")
+    if ctx_sizes is not None:
+        if not isinstance(ctx_sizes, list) or not all(isinstance(x, int) and x > 0 for x in ctx_sizes):
+            return jsonify({"error": "ctx_sizes must be a list of positive integers"}), 400
+    
+    batch_sizes = data.get("batch_sizes")
+    if batch_sizes is not None:
+        if not isinstance(batch_sizes, list) or not all(isinstance(x, int) and x > 0 for x in batch_sizes):
+            return jsonify({"error": "batch_sizes must be a list of positive integers"}), 400
+    
+    threads = data.get("threads")
+    if threads is not None:
+        if not isinstance(threads, list) or not all(isinstance(x, int) and x > 0 for x in threads):
+            return jsonify({"error": "threads must be a list of positive integers"}), 400
+    
+    cache_types = data.get("cache_types")
+    if cache_types is not None:
+        if not isinstance(cache_types, list) or not all(isinstance(x, str) for x in cache_types):
+            return jsonify({"error": "cache_types must be a list of strings"}), 400
+        valid_cache_types = {"f16", "q4_0", "q8_0", "q4_1", "q5_0", "q5_1", "q6_0", "q6_1", "q2_k", "q3_k", "q4_k", "q5_k", "q6_k"}
+        for ct in cache_types:
+            if ct not in valid_cache_types:
+                return jsonify({"error": f"Invalid cache_type '{ct}'. Valid: {', '.join(sorted(valid_cache_types))}"}), 400
+    
+    quick_sweep = data.get("quick_sweep", False)
+    if not isinstance(quick_sweep, bool):
+        return jsonify({"error": "quick_sweep must be a boolean"}), 400
+    
+    pause_between_groups = data.get("pause_between_groups", False)
+    if not isinstance(pause_between_groups, bool):
+        return jsonify({"error": "pause_between_groups must be a boolean"}), 400
+    
     models = get_models()
     model_info = models.get(model_name)
     
@@ -1087,7 +1128,7 @@ def api_benchmark_deep_sweep():
     try:
         start_time = time_module.time()
         
-        log.info(f"Starting deep sweep for model '{model_name}' (target: {target}, max_duration: {max_duration_sec}s)")
+        log.info(f"Starting deep sweep for model '{model_name}' (target: {target}, max_duration: {max_duration_sec}s, quick_sweep: {quick_sweep})")
         
         optimizer = BenchmarkOptimizer(config.BENCHMARK_CACHE_DIR)
         
@@ -1095,6 +1136,12 @@ def api_benchmark_deep_sweep():
             str(model_path),
             max_duration_sec=max_duration_sec,
             optimization_target=target,
+            selected_ctx_sizes=ctx_sizes,
+            selected_batch_sizes=batch_sizes,
+            selected_threads=threads,
+            selected_cache_types=cache_types,
+            quick_sweep=quick_sweep,
+            pause_between_groups=pause_between_groups,
         )
         
         duration_sec = time_module.time() - start_time

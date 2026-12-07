@@ -3201,6 +3201,7 @@ content.querySelectorAll('.panel-section h3').forEach(h3 => {
     // Create the modal element
     const modal = document.createElement("div");
     modal.id = "deep-sweep-results-modal";
+    modal.className = "benchmark-modal";
     modal.style.cssText = "position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.5); display: flex; align-items: center; justify-content: center; z-index: 10000;";
     document.body.appendChild(modal);
 
@@ -3217,185 +3218,330 @@ content.querySelectorAll('.panel-section h3').forEach(h3 => {
       const historyResponse = await fetchPromise;
       const history = await historyResponse.json();
       
+      let allResults, successfulResults, failedResults, optimalSettings, optimizationTarget, elapsedSec, modelMaxContext;
+      
       if (history.error) {
         console.error("Failed to fetch deep sweep history for model", model, history.error);
         // Fall back to using the transient result if history fetch fails
-        const allResults = result.all_results || [];
-        const successfulResults = allResults.filter(r => r.success);
-        const failedResults = allResults.filter(r => !r.success);
-        // Sort by batched_throughput descending
-        successfulResults.sort((a, b) => (b.batched_throughput || 0) - (a.batched_throughput || 0));
-        
-        const resultsHtml = successfulResults.length > 0 ? 
-          `<table style="width: 100%; border-collapse: collapse; font-size: 0.75rem; margin-top: 1rem;">
-            <thead>
-              <tr style="background: var(--surface2);">
-                <th style="padding: 0.5rem; text-align: left; border-bottom: 1px solid var(--border);">Rank</th>
-                <th style="padding: 0.5rem; text-align: left; border-bottom: 1px solid var(--border);">Throughput (tok/s)</th>
-                <th style="padding: 0.5rem; text-align: left; border-bottom: 1px solid var(--border);">PP Avg</th>
-                <th style="padding: 0.5rem; text-align: left; border-bottom: 1px solid var(--border);">TG Avg</th>
-                <th style="padding: 0.5rem; text-align: left; border-bottom: 1px solid var(--border);">Latency P50 (ms)</th>
-                <th style="padding: 0.5rem; text-align: left; border-bottom: 1px solid var(--border);">Ctx Size</th>
-                <th style="padding: 0.5rem; text-align: left; border-bottom: 1px solid var(--border);">Batch</th>
-                <th style="padding: 0.5rem; text-align: left; border-bottom: 1px solid var(--border);">Threads</th>
-                <th style="padding: 0.5rem; text-align: left; border-bottom: 1px solid var(--border);">Cache</th>
-                <th style="padding: 0.5rem; text-align: left; border-bottom: 1px solid var(--border);">Parallel Sweep</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${successfulResults.map((r, idx) => {
-                const c = r.config || {};
-                const pr = r.parallel_results || [];
-                const sweepInfo = pr.length > 0 ? 
-                  pr.map(p => `pl=${p.parallel}:${p.throughput?.toFixed(0) || 0}`).join(", ") :
-                  "N/A";
-                const isBest = idx === 0;
-                const rowStyle = isBest ? "background: rgba(0,200,0,0.1); font-weight: bold;" : "";
-                return `
-                <tr style="${rowStyle}">
-                  <td style="padding: 0.4rem; border-bottom: 1px solid var(--border);">${isBest ? "🥇 1" : idx + 1}</td>
-                  <td style="padding: 0.4rem; border-bottom: 1px solid var(--border);">${(r.batched_throughput || 0).toFixed(1)}</td>
-                  <td style="padding: 0.4rem; border-bottom: 1px solid var(--border);">${(r.pp_avg || 0).toFixed(1)}</td>
-                  <td style="padding: 0.4rem; border-bottom: 1px solid var(--border);">${(r.tg_avg || 0).toFixed(1)}</td>
-                  <td style="padding: 0.4rem; border-bottom: 1px solid var(--border);">${r.latency_p50 ? r.latency_p50.toFixed(1) : "N/A"}</td>
-                  <td style="padding: 0.4rem; border-bottom: 1px solid var(--border);">${c.ctx_size || "N/A"}</td>
-                  <td style="padding: 0.4rem; border-bottom: 1px solid var(--border);">${c.batch_size || "N/A"}</td>
-                  <td style="padding: 0.4rem; border-bottom: 1px solid var(--border);">${c.threads || "N/A"}</td>
-                  <td style="padding: 0.4rem; border-bottom: 1px solid var(--border);">${c.cache_type_k || "N/A"}</td>
-                  <td style="padding: 0.4rem; border-bottom: 1px solid var(--border);">${sweepInfo}</td>
-                </tr>`;
-              }).join("")}
-            </tbody>
-          </table>` : "<p>No successful results.</p>";
-
-        const failedHtml = failedResults.length > 0 ? 
-          `<div style="margin-top: 1rem; padding: 0.75rem; background: var(--surface2); border-radius: 4px;">
-            <strong>Failed runs (${failedResults.length}):</strong>
-            <ul style="margin: 0.5rem 0; font-size: 0.8rem;">
-              ${failedResults.map(r => `<li>${r.config?.ctx_size || "?"}ctx/${r.config?.batch_size || "?"}b/${r.config?.threads || "?"}t/${r.config?.cache_type_k || "?"} - ${r.error || "Unknown error"}</li>`).join("")}
-            </ul>
-          </div>` : "";
-
-        modal.innerHTML = `
-          <div style="background: var(--surface); border-radius: 8px; padding: 1.5rem; max-width: 1100px; max-height: 85vh; overflow: auto; width: 95%;">
-            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
-              <h2 style="margin: 0;">Deep Sweep Results: ${model}</h2>
-              <button onclick="this.closest('#deep-sweep-results-modal').remove()" style="background: none; border: none; font-size: 1.5rem; cursor: pointer; color: var(--muted);">[x]</button>
-            </div>
-            <div style="margin-bottom: 1rem; padding: 0.75rem; background: var(--surface2); border-radius: 4px; font-size: 0.85rem;">
-              <strong>Model max context:</strong> ${result.model_max_context ? (result.model_max_context/1024).toFixed(0) + "k" : "N/A"} |
-              <strong>Target:</strong> ${target} |
-              <strong>Total runs:</strong> ${result.total_runs} | 
-              <strong>Successful:</strong> ${result.completed_runs} | 
-              <strong>Failed:</strong> ${result.failed_runs} | 
-              <strong>Elapsed:</strong> ${result.elapsed_sec ? result.elapsed_sec.toFixed(1) + "s" : "N/A"}
-            </div>
-            <div style="margin-bottom: 1rem; padding: 0.75rem; background: var(--surface2); border-radius: 4px; font-size: 0.85rem;">
-              <strong>Best configuration:</strong>
-              <pre style="margin: 0.5rem 0; font-size: 0.75rem;">${JSON.stringify(result.best_config || {}, null, 2)}</pre>
-            </div>
-            ${resultsHtml}
-            ${failedHtml}
-          </div>
-        `;
+        allResults = result.all_results || [];
+        successfulResults = allResults.filter(r => r.success);
+        failedResults = allResults.filter(r => !r.success);
+        optimalSettings = result.best_config || {};
+        optimizationTarget = target;
+        elapsedSec = result.elapsed_sec;
+        modelMaxContext = result.model_max_context;
       } else {
         // Use persisted results from cache
-        const optimalSettings = history.optimal_settings || {};
-        const benchmarkResults = history.benchmark_results || [];
-        const hardwareInfo = history.hardware_info || {};
-        const optimizationTarget = history.optimization_target || target;
+        optimalSettings = history.optimal_settings || {};
+        allResults = history.benchmark_results || [];
+        successfulResults = allResults.filter(r => r.success);
+        failedResults = allResults.filter(r => !r.success);
+        optimizationTarget = history.optimization_target || target;
+        elapsedSec = history.elapsed_sec;
+        modelMaxContext = result.model_max_context;
+      }
+      
+      // Sort by batched_throughput descending
+      successfulResults.sort((a, b) => (b.batched_throughput || 0) - (a.batched_throughput || 0));
+      failedResults.sort((a, b) => (b.batched_throughput || 0) - (a.batched_throughput || 0));
+      
+      // Calculate statistics
+      const throughputValues = successfulResults.map(r => r.batched_throughput || 0).sort((a, b) => a - b);
+      const bestThroughput = throughputValues.length > 0 ? throughputValues[throughputValues.length - 1] : 0;
+      const worstThroughput = throughputValues.length > 0 ? throughputValues[0] : 0;
+      const meanThroughput = throughputValues.length > 0 
+        ? throughputValues.reduce((a, b) => a + b, 0) / throughputValues.length 
+        : 0;
+      const medianThroughput = throughputValues.length > 0
+        ? throughputValues[Math.floor(throughputValues.length / 2)]
+        : 0;
+      const stdDevThroughput = throughputValues.length > 1
+        ? Math.sqrt(throughputValues.reduce((sum, val) => sum + Math.pow(val - meanThroughput, 2), 0) / (throughputValues.length - 1))
+        : 0;
+
+      // Calculate latency statistics (lower is better)
+      const latencyValues = successfulResults
+        .map(r => r.latency_p50)
+        .filter(v => v != null)
+        .sort((a, b) => a - b);
+      const bestLatency = latencyValues.length > 0 ? latencyValues[0] : 0;  // lowest latency = best
+      const worstLatency = latencyValues.length > 0 ? latencyValues[latencyValues.length - 1] : 0;  // highest latency = worst
+
+      // Group results by ctx_size
+      const resultsByCtx = {};
+      allResults.forEach(r => {
+        const ctxSize = r.config?.ctx_size || 'unknown';
+        if (!resultsByCtx[ctxSize]) resultsByCtx[ctxSize] = [];
+        resultsByCtx[ctxSize].push(r);
+      });
+
+      // Sort ctx sizes (numeric)
+      const sortedCtxSizes = Object.keys(resultsByCtx).sort((a, b) => {
+        const na = parseInt(a) || 0;
+        const nb = parseInt(b) || 0;
+        return na - nb;
+      });
+
+      // Generate sparkline data (throughput by config index)
+      const sparklineData = successfulResults.map((r, idx) => ({ x: idx, y: r.batched_throughput || 0 }));
+
+      // Function to determine cell color class based on value relative to best/worst
+      function getCellClass(value, best, worst, higherIsBetter = true) {
+        if (value == null || best === worst) return '';
+        const normalized = (value - worst) / (best - worst);
+        if (higherIsBetter) {
+          if (normalized >= 0.8) return 'cell-best';
+          if (normalized >= 0.5) return 'cell-good';
+          return 'cell-poor';
+        } else {
+          if (normalized <= 0.2) return 'cell-best';
+          if (normalized <= 0.5) return 'cell-good';
+          return 'cell-poor';
+        }
+      }
+
+      // Function to calculate relative performance
+      function getRelativePerf(value, baseline, best) {
+        if (value == null || baseline == null) return '';
+        const vsBaseline = ((value - baseline) / baseline) * 100;
+        const vsBest = best > 0 ? ((value - best) / best) * 100 : 0;
         
-        // Sort benchmark results by batched_throughput descending
-        benchmarkResults.sort((a, b) => (b.batched_throughput || 0) - (a.batched_throughput || 0));
-        
-        const allResults = benchmarkResults;
-        const successfulResults = allResults.filter(r => r.success);
-        const failedResults = allResults.filter(r => !r.success);
+        if (value === best) {
+          return `<span class="relative-perf positive">+${vsBaseline.toFixed(1)}% vs baseline</span>`;
+        }
+        return `<span class="relative-perf negative">${vsBest.toFixed(1)}% vs best</span>`;
+      }
 
-        const resultsHtml = successfulResults.length > 0 ? 
-          `<table style="width: 100%; border-collapse: collapse; font-size: 0.75rem; margin-top: 1rem;">
-            <thead>
-              <tr style="background: var(--surface2);">
-                <th style="padding: 0.5rem; text-align: left; border-bottom: 1px solid var(--border);">Rank</th>
-                <th style="padding: 0.5rem; text-align: left; border-bottom: 1px solid var(--border);">Throughput (tok/s)</th>
-                <th style="padding: 0.5rem; text-align: left; border-bottom: 1px solid var(--border);">PP Avg</th>
-                <th style="padding: 0.5rem; text-align: left; border-bottom: 1px solid var(--border);">TG Avg</th>
-                <th style="padding: 0.5rem; text-align: left; border-bottom: 1px solid var(--border);">Latency P50 (ms)</th>
-                <th style="padding: 0.5rem; text-align: left; border-bottom: 1px solid var(--border);">Ctx Size</th>
-                <th style="padding: 0.5rem; text-align: left; border-bottom: 1px solid var(--border);">Batch</th>
-                <th style="padding: 0.5rem; text-align: left; border-bottom: 1px solid var(--border);">Threads</th>
-                <th style="padding: 0.5rem; text-align: left; border-bottom: 1px solid var(--border);">Cache</th>
-                <th style="padding: 0.5rem; text-align: left; border-bottom: 1px solid var(--border);">Parallel Sweep</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${successfulResults.map((r, idx) => {
-                const c = r.config || {};
-                const pr = r.parallel_results || [];
-                const sweepInfo = pr.length > 0 ? 
-                  pr.map(p => `pl=${p.parallel}:${p.throughput?.toFixed(0) || 0}`).join(", ") :
-                  "N/A";
-                const isBest = idx === 0;
-                const rowStyle = isBest ? "background: rgba(0,200,0,0.1); font-weight: bold;" : "";
-                return `
-                <tr style="${rowStyle}">
-                  <td style="padding: 0.4rem; border-bottom: 1px solid var(--border);">${isBest ? "🥇 1" : idx + 1}</td>
-                  <td style="padding: 0.4rem; border-bottom: 1px solid var(--border);">${(r.batched_throughput || 0).toFixed(1)}</td>
-                  <td style="padding: 0.4rem; border-bottom: 1px solid var(--border);">${(r.pp_avg || 0).toFixed(1)}</td>
-                  <td style="padding: 0.4rem; border-bottom: 1px solid var(--border);">${(r.tg_avg || 0).toFixed(1)}</td>
-                  <td style="padding: 0.4rem; border-bottom: 1px solid var(--border);">${r.latency_p50 ? r.latency_p50.toFixed(1) : "N/A"}</td>
-                  <td style="padding: 0.4rem; border-bottom: 1px solid var(--border);">${c.ctx_size || "N/A"}</td>
-                  <td style="padding: 0.4rem; border-bottom: 1px solid var(--border);">${c.batch_size || "N/A"}</td>
-                  <td style="padding: 0.4rem; border-bottom: 1px solid var(--border);">${c.threads || "N/A"}</td>
-                  <td style="padding: 0.4rem; border-bottom: 1px solid var(--border);">${c.cache_type_k || "N/A"}</td>
-                  <td style="padding: 0.4rem; border-bottom: 1px solid var(--border);">${sweepInfo}</td>
-                </tr>`;
-              }).join("")}
-            </tbody>
-          </table>` : "<p>No successful results.</p>";
-
-        const failedHtml = failedResults.length > 0 ? 
-          `<div style="margin-top: 1rem; padding: 0.75rem; background: var(--surface2); border-radius: 4px;">
-            <strong>Failed runs (${failedResults.length}):</strong>
-            <ul style="margin: 0.5rem 0; font-size: 0.8rem;">
-              ${failedResults.map(r => `<li>${r.config?.ctx_size || "?"}ctx/${r.config?.batch_size || "?"}b/${r.config?.threads || "?"}t/${r.config?.cache_type_k || "?"} - ${r.error || "Unknown error"}</li>`).join("")}
-            </ul>
-          </div>` : "";
-
-        modal.innerHTML = `
-          <div style="background: var(--surface); border-radius: 8px; padding: 1.5rem; max-width: 1100px; max-height: 85vh; overflow: auto; width: 95%;">
-            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
-              <h2 style="margin: 0;">Deep Sweep Results: ${model}</h2>
-              <button onclick="this.closest('#deep-sweep-results-modal').remove()" style="background: none; border: none; font-size: 1.5rem; cursor: pointer; color: var(--muted);">[x]</button>
+      // Build results HTML with grouped tables
+      let resultsHtml = '';
+      if (allResults.length > 0) {
+        // Summary stats panel
+        resultsHtml += `
+          <div class="benchmark-summary" style="margin-bottom: 1rem;">
+            <div class="benchmark-summary-item">
+              <span class="benchmark-summary-label">Configs Tested</span>
+              <span class="benchmark-summary-value">${allResults.length}</span>
             </div>
-            <div style="margin-bottom: 1rem; padding: 0.75rem; background: var(--surface2); border-radius: 4px; font-size: 0.85rem;">
-              <strong>Model max context:</strong> ${result.model_max_context ? (result.model_max_context/1024).toFixed(0) + "k" : "N/A"} |
-              <strong>Target:</strong> ${optimizationTarget} |
-              <strong>Total runs:</strong> ${benchmarkResults.length} | 
-              <strong>Successful:</strong> ${successfulResults.length} | 
-              <strong>Failed:</strong> ${failedResults.length} | 
-              <strong>Elapsed:</strong> ${history.elapsed_sec ? history.elapsed_sec.toFixed(1) + "s" : "N/A"}
+            <div class="benchmark-summary-item">
+              <span class="benchmark-summary-label">Successful</span>
+              <span class="benchmark-summary-value">${successfulResults.length}</span>
             </div>
-            <div style="margin-bottom: 1rem; padding: 0.75rem; background: var(--surface2); border-radius: 4px; font-size: 0.85rem;">
-              <strong>Best configuration:</strong>
-              <pre style="margin: 0.5rem 0; font-size: 0.75rem;">${JSON.stringify(optimalSettings, null, 2)}</pre>
+            <div class="benchmark-summary-item">
+              <span class="benchmark-summary-label">Failed</span>
+              <span class="benchmark-summary-value" style="color: var(--red);">${failedResults.length}</span>
             </div>
-            ${resultsHtml}
-            ${failedHtml}
+            <div class="benchmark-summary-item">
+              <span class="benchmark-summary-label">Best Throughput</span>
+              <span class="benchmark-summary-value best">${bestThroughput.toFixed(1)} tok/s</span>
+            </div>
+            <div class="benchmark-summary-item">
+              <span class="benchmark-summary-label">Mean Throughput</span>
+              <span class="benchmark-summary-value">${meanThroughput.toFixed(1)} tok/s</span>
+            </div>
+            <div class="benchmark-summary-item">
+              <span class="benchmark-summary-label">Median Throughput</span>
+              <span class="benchmark-summary-value">${medianThroughput.toFixed(1)} tok/s</span>
+            </div>
+            <div class="benchmark-summary-item">
+              <span class="benchmark-summary-label">Std Dev</span>
+              <span class="benchmark-summary-value">${stdDevThroughput.toFixed(1)} tok/s</span>
+            </div>
           </div>
         `;
+
+        // Toolbar with actions
+        resultsHtml += `
+          <div class="benchmark-modal-toolbar" style="margin-bottom: 1rem;">
+            <button class="btn btn-primary" id="apply-best-settings-btn" title="Apply the best configuration to this model">
+              ✨ Apply Best Settings
+            </button>
+            <button class="btn btn-copy" id="copy-json-btn" title="Copy all results as JSON">
+              📋 Copy JSON
+            </button>
+            <button class="btn btn-copy" id="copy-csv-btn" title="Copy all results as CSV">
+              📊 Copy CSV
+            </button>
+            <button class="btn btn-secondary" id="toggle-all-groups-btn" title="Expand/collapse all context size groups">
+              📁 Toggle All Groups
+            </button>
+          </div>
+        `;
+
+        // Build grouped tables
+        sortedCtxSizes.forEach((ctxSize, groupIdx) => {
+          const groupResults = resultsByCtx[ctxSize];
+          const groupSuccessful = groupResults.filter(r => r.success && r.batched_throughput != null);
+          const groupBest = groupSuccessful.length > 0 
+            ? Math.max(...groupSuccessful.map(r => r.batched_throughput || 0)) 
+            : 0;
+          const groupWorst = groupSuccessful.length > 0 
+            ? Math.min(...groupSuccessful.map(r => r.batched_throughput || 0)) 
+            : 0;
+
+          // Sort group results by batched_throughput descending
+          groupResults.sort((a, b) => (b.batched_throughput || 0) - (a.batched_throughput || 0));
+
+          const groupId = `ctx-group-${ctxSize.replace(/[^a-zA-Z0-9]/g, '_')}`;
+          
+          resultsHtml += `
+            <div class="ctx-group" id="${groupId}">
+              <div class="ctx-group-header" data-group="${groupId}-body">
+                <div>
+                  <span class="ctx-group-title">Context Size: ${ctxSize}</span>
+                  <span class="ctx-group-count"> (${groupResults.length} configs, ${groupSuccessful.length} successful)</span>
+                  ${groupBest > 0 ? `<span class="best-config-badge">Best: ${groupBest.toFixed(1)} tok/s</span>` : ''}
+                </div>
+                <span class="expand-icon">▼</span>
+              </div>
+              <div class="ctx-group-body" id="${groupId}-body">
+                <table class="benchmark-table">
+                  <thead>
+                    <tr>
+                      <th data-sort="rank">Rank</th>
+                      <th data-sort="batched_throughput" class="sort-numeric">Batched Throughput (tok/s)</th>
+                      <th data-sort="pp_avg" class="sort-numeric">PP Avg</th>
+                      <th data-sort="tg_avg" class="sort-numeric">TG Avg</th>
+                      <th data-sort="latency_p50" class="sort-numeric">Latency P50 (ms)</th>
+                      <th data-sort="ctx_size">Ctx Size</th>
+                      <th data-sort="batch_size">Batch</th>
+                      <th data-sort="threads">Threads</th>
+                      <th data-sort="cache_type_k">Cache</th>
+                      <th data-sort="parallel_sweep">Parallel Sweep</th>
+                      <th data-sort="status">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+          `;
+
+          groupResults.forEach((r, idx) => {
+            const c = r.config || {};
+            const pr = r.parallel_results || [];
+            const sweepInfo = pr.length > 0 ? 
+              pr.map(p => `pl=${p.parallel}:${p.throughput?.toFixed(0) || 0}`).join(", ") :
+              "N/A";
+            const isBest = r.success && (r.batched_throughput || 0) === groupBest && groupBest > 0;
+            const rowClass = r.success ? (isBest ? 'best-row' : '') : 'failed';
+            
+            // Throughput cell with relative performance
+            let throughputCell = 'N/A';
+            let relativePerf = '';
+            if (r.success && r.batched_throughput != null) {
+              throughputCell = r.batched_throughput.toFixed(1);
+              relativePerf = getRelativePerf(r.batched_throughput, worstThroughput, bestThroughput);
+            }
+            
+            const throughputCellClass = r.success ? getCellClass(r.batched_throughput, bestThroughput, worstThroughput, true) : '';
+            const ppCellClass = r.success ? getCellClass(r.pp_avg, bestThroughput, worstThroughput, true) : '';
+            const tgCellClass = r.success ? getCellClass(r.tg_avg, bestThroughput, worstThroughput, true) : '';
+            // For latency (lower is better), bestLatency is lowest, worstLatency is highest
+            const latencyCellClass = r.success && r.latency_p50 ? getCellClass(r.latency_p50, bestLatency, worstLatency, false) : '';
+
+            // Sparkline canvas (will be drawn after DOM insertion)
+            const sparklineId = `sparkline-${groupId}-${idx}`;
+
+            // Error tooltip for failed configs
+            let statusCell = r.success 
+              ? '<span style="color: var(--green);">✓</span>' 
+              : `<span class="error-tooltip" data-error="${he(r.error || 'Unknown error')}" style="color: var(--red);">✗</span>`;
+
+            resultsHtml += `
+              <tr class="${rowClass}" data-config='${he(JSON.stringify(r.config || {}))}'>
+                <td style="text-align: center;">${isBest ? "🥇 1" : idx + 1}</td>
+                <td class="${throughputCellClass}" style="text-align: right;">${throughputCell}${relativePerf}</td>
+                <td class="${ppCellClass}" style="text-align: right;">${r.success && r.pp_avg != null ? r.pp_avg.toFixed(1) : 'N/A'}</td>
+                <td class="${tgCellClass}" style="text-align: right;">${r.success && r.tg_avg != null ? r.tg_avg.toFixed(1) : 'N/A'}</td>
+                <td class="${latencyCellClass}" style="text-align: right;">${r.success && r.latency_p50 != null ? r.latency_p50.toFixed(1) : 'N/A'}</td>
+                <td style="text-align: center;">${c.ctx_size || "N/A"}</td>
+                <td style="text-align: center;">${c.batch_size || "N/A"}</td>
+                <td style="text-align: center;">${c.threads || "N/A"}</td>
+                <td style="text-align: center;">${c.cache_type_k || "N/A"}</td>
+                <td style="text-align: center; font-size: 0.7rem;">${sweepInfo}</td>
+                <td style="text-align: center;">${statusCell}</td>
+              </tr>
+            `;
+          });
+
+          resultsHtml += `
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          `;
+        });
+      } else {
+        resultsHtml = '<p style="color: var(--muted); text-align: center; padding: 2rem;">No benchmark results available</p>';
       }
+
+      // Build sweep config display if available
+      const sweepConfigHtml = result.sweep_config ? `
+        <div style="margin-bottom: 1rem; padding: 0.75rem; background: var(--surface2); border-radius: 4px; font-size: 0.75rem;">
+          <strong>Sweep Configuration:</strong>
+          <pre style="margin: 0.5rem 0; font-size: 0.7rem; max-height: 200px; overflow: auto;">${JSON.stringify(result.sweep_config, null, 2)}</pre>
+        </div>
+      ` : "";
+      
+      // Ctx groups display
+      const ctxGroupsHtml = result.ctx_groups && result.ctx_groups.length > 0 ? `
+        <div style="margin-bottom: 1rem; padding: 0.75rem; background: var(--surface2); border-radius: 4px; font-size: 0.8rem;">
+          <strong>Context Groups Tested:</strong> ${result.ctx_groups.map(c => (c/1024).toFixed(0)+"k").join(" > ")}
+        </div>
+      ` : "";
+
+      modal.innerHTML = `
+        <div class="benchmark-modal" style="max-width: 1200px; max-height: 90vh; overflow: auto; width: 95%;">
+          <div class="benchmark-modal-header">
+            <h2>Deep Sweep Results: ${model}</h2>
+            <button class="benchmark-modal-close" id="close-deep-sweep-modal" aria-label="Close">&times;</button>
+          </div>
+          <div style="margin-bottom: 1rem; padding: 0.75rem; background: var(--surface2); border-radius: 4px; font-size: 0.85rem;">
+            <strong>Model max context:</strong> ${modelMaxContext ? (modelMaxContext/1024).toFixed(0) + "k" : "N/A"} |
+            <strong>Target:</strong> ${optimizationTarget} |
+            <strong>Total runs:</strong> ${allResults.length} | 
+            <strong>Successful:</strong> ${successfulResults.length} | 
+            <strong>Failed:</strong> ${failedResults.length} | 
+            <strong>Elapsed:</strong> ${elapsedSec ? elapsedSec.toFixed(1) + "s" : "N/A"}
+          </div>
+          ${ctxGroupsHtml}
+          <div style="margin-bottom: 1rem; padding: 0.75rem; background: var(--surface2); border-radius: 4px; font-size: 0.85rem;">
+            <strong>Best configuration:</strong>
+            <pre style="margin: 0.5rem 0; font-size: 0.75rem;">${JSON.stringify(optimalSettings, null, 2)}</pre>
+          </div>
+          ${sweepConfigHtml}
+          <div>
+            <strong>All Deep Sweep Results (${allResults.length} configurations tested):</strong>
+            ${resultsHtml}
+          </div>
+        </div>
+      `;
+
+      // Initialize modal functionality
+      initializeDeepSweepModal(modal, result, {
+        successfulResults,
+        failedResults,
+        bestThroughput,
+        worstThroughput,
+        meanThroughput,
+        medianThroughput,
+        stdDevThroughput,
+        bestLatency,
+        worstLatency,
+        sparklineData,
+        resultsByCtx,
+        sortedCtxSizes,
+        optimalSettings
+      });
+      
     } catch (err) {
       console.error("Error fetching deep sweep history", err);
       // Fall back to using the transient result if history fetch fails
       const allResults = result.all_results || [];
       const successfulResults = allResults.filter(r => r.success);
       const failedResults = allResults.filter(r => !r.success);
-      // Sort by batched_throughput descending
       successfulResults.sort((a, b) => (b.batched_throughput || 0) - (a.batched_throughput || 0));
       
+      // Simple fallback rendering
       const resultsHtml = successfulResults.length > 0 ? 
-        `<table style="width: 100%; border-collapse: collapse; font-size: 0.75rem; margin-top: 1rem;">
+        `<table class="benchmark-table" style="width: 100%; border-collapse: collapse; font-size: 0.75rem; margin-top: 1rem;">
           <thead>
             <tr style="background: var(--surface2);">
               <th style="padding: 0.5rem; text-align: left; border-bottom: 1px solid var(--border);">Rank</th>
@@ -3444,11 +3590,26 @@ content.querySelectorAll('.panel-section h3').forEach(h3 => {
           </ul>
         </div>` : "";
 
+      // Build sweep config display if available (fallback)
+      const sweepConfigHtml = result.sweep_config ? `
+        <div style="margin-bottom: 1rem; padding: 0.75rem; background: var(--surface2); border-radius: 4px; font-size: 0.75rem;">
+          <strong>Sweep Configuration:</strong>
+          <pre style="margin: 0.5rem 0; font-size: 0.7rem; max-height: 200px; overflow: auto;">${JSON.stringify(result.sweep_config, null, 2)}</pre>
+        </div>
+      ` : "";
+      
+      // Ctx groups display (fallback)
+      const ctxGroupsHtml = result.ctx_groups && result.ctx_groups.length > 0 ? `
+        <div style="margin-bottom: 1rem; padding: 0.75rem; background: var(--surface2); border-radius: 4px; font-size: 0.8rem;">
+          <strong>Context Groups Tested:</strong> ${result.ctx_groups.map(c => (c/1024).toFixed(0)+"k").join(" > ")}
+        </div>
+      ` : "";
+
       modal.innerHTML = `
-        <div style="background: var(--surface); border-radius: 8px; padding: 1.5rem; max-width: 1100px; max-height: 85vh; overflow: auto; width: 95%;">
-          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
-            <h2 style="margin: 0;">Deep Sweep Results: ${model}</h2>
-            <button onclick="this.closest('#deep-sweep-results-modal').remove()" style="background: none; border: none; font-size: 1.5rem; cursor: pointer; color: var(--muted);">[x]</button>
+        <div class="benchmark-modal" style="max-width: 1100px; max-height: 85vh; overflow: auto; width: 95%;">
+          <div class="benchmark-modal-header">
+            <h2>Deep Sweep Results: ${model}</h2>
+            <button class="benchmark-modal-close" id="close-deep-sweep-modal" aria-label="Close">&times;</button>
           </div>
           <div style="margin-bottom: 1rem; padding: 0.75rem; background: var(--surface2); border-radius: 4px; font-size: 0.85rem;">
             <strong>Model max context:</strong> ${result.model_max_context ? (result.model_max_context/1024).toFixed(0) + "k" : "N/A"} |
@@ -3458,30 +3619,195 @@ content.querySelectorAll('.panel-section h3').forEach(h3 => {
             <strong>Failed:</strong> ${result.failed_runs} | 
             <strong>Elapsed:</strong> ${result.elapsed_sec ? result.elapsed_sec.toFixed(1) + "s" : "N/A"}
           </div>
+          ${ctxGroupsHtml}
           <div style="margin-bottom: 1rem; padding: 0.75rem; background: var(--surface2); border-radius: 4px; font-size: 0.85rem;">
             <strong>Best configuration:</strong>
             <pre style="margin: 0.5rem 0; font-size: 0.75rem;">${JSON.stringify(result.best_config || {}, null, 2)}</pre>
           </div>
+          ${sweepConfigHtml}
           ${resultsHtml}
           ${failedHtml}
         </div>
       `;
-    }
-    
-    modal.addEventListener("click", (e) => {
-      if (e.target === modal) {
-        modal.remove();
-      }
-    });
 
-    // Close on Escape key
-    const handleEscape = (e) => {
-      if (e.key === "Escape") {
-        modal.remove();
-        document.removeEventListener("keydown", handleEscape);
+      // Basic close handlers for fallback
+      const closeModal = () => modal.remove();
+      modal.querySelector("#close-deep-sweep-modal").onclick = closeModal;
+      modal.onclick = (e) => { if (e.target === modal) closeModal(); };
+      const handleEscape = (e) => {
+        if (e.key === "Escape") {
+          closeModal();
+          document.removeEventListener("keydown", handleEscape);
+        }
+      };
+      document.addEventListener("keydown", handleEscape);
+    }
+  }
+
+  // Initialize deep sweep modal event handlers and features
+  function initializeDeepSweepModal(modal, result, data) {
+    const { successfulResults, failedResults, bestThroughput, worstThroughput, 
+      meanThroughput, medianThroughput, stdDevThroughput, bestLatency, worstLatency,
+      sparklineData, resultsByCtx, sortedCtxSizes, optimalSettings } = data;
+
+    // Restore persisted modal position/size (modal is now in DOM)
+    const persistedState = JSON.parse(localStorage.getItem('deepSweepModalState') || '{}');
+    const modalContent = modal.querySelector('.benchmark-modal');
+    if (modalContent && persistedState.width && persistedState.height) {
+      modalContent.style.width = persistedState.width;
+      modalContent.style.height = persistedState.height;
+      if (persistedState.top) modalContent.style.top = persistedState.top;
+      if (persistedState.left) modalContent.style.left = persistedState.left;
+    }
+
+    // Close handlers
+    const closeModal = () => {
+      // Persist modal state
+      const modalContent = modal.querySelector('.benchmark-modal');
+      if (modalContent) {
+        const state = {
+          width: modalContent.style.width,
+          height: modalContent.style.height,
+          top: modalContent.style.top,
+          left: modalContent.style.left
+        };
+        localStorage.setItem('deepSweepModalState', JSON.stringify(state));
       }
+      modal.remove();
     };
-    document.addEventListener("keydown", handleEscape);
+
+    modal.querySelector("#close-deep-sweep-modal").onclick = closeModal;
+    modal.onclick = (e) => { if (e.target === modal) closeModal(); };
+    
+    // ESC key to close
+    const escHandler = (e) => { if (e.key === "Escape") { closeModal(); document.removeEventListener("keydown", escHandler); }};
+    document.addEventListener("keydown", escHandler);
+
+    // Draw sparklines
+    drawSparklines(modal, sparklineData, bestThroughput, worstThroughput);
+
+    // Sortable table headers
+    setupSortableTables(modal);
+
+    // Expandable ctx_size groups
+    setupExpandableGroups(modal);
+
+    // Apply Best Settings button
+    const applyBtn = modal.querySelector("#apply-best-settings-btn");
+    if (applyBtn) {
+      applyBtn.onclick = () => applyBestSettings(modal, result, optimalSettings);
+    }
+
+    // Copy JSON button
+    const copyJsonBtn = modal.querySelector("#copy-json-btn");
+    if (copyJsonBtn) {
+      copyJsonBtn.onclick = () => copyDeepSweepResultsAsJson(modal, result);
+    }
+
+    // Copy CSV button
+    const copyCsvBtn = modal.querySelector("#copy-csv-btn");
+    if (copyCsvBtn) {
+      copyCsvBtn.onclick = () => copyDeepSweepResultsAsCsv(modal, result);
+    }
+
+    // Toggle all groups button
+    const toggleBtn = modal.querySelector("#toggle-all-groups-btn");
+    if (toggleBtn) {
+      toggleBtn.onclick = () => toggleAllGroups(modal);
+    }
+  }
+
+  // Copy deep sweep results as JSON
+  function copyDeepSweepResultsAsJson(modal, result) {
+    const btn = modal.querySelector("#copy-json-btn");
+    const originalText = btn.textContent;
+    
+    const exportData = {
+      model: result.model,
+      optimization_target: result.optimization_target,
+      elapsed_sec: result.elapsed_sec,
+      model_max_context: result.model_max_context,
+      best_config: result.best_config,
+      benchmark_results: result.all_results || [],
+      exported_at: new Date().toISOString()
+    };
+    
+    navigator.clipboard.writeText(JSON.stringify(exportData, null, 2))
+      .then(() => {
+        btn.textContent = "✓ Copied!";
+        btn.style.background = "var(--green)";
+        setTimeout(() => {
+          btn.textContent = originalText;
+          btn.style.background = "";
+        }, 2000);
+      })
+      .catch(err => {
+        btn.textContent = "✗ Failed";
+        btn.style.background = "var(--red)";
+        console.error("Failed to copy JSON:", err);
+        setTimeout(() => {
+          btn.textContent = originalText;
+          btn.style.background = "";
+        }, 2000);
+      });
+  }
+
+  // Copy deep sweep results as CSV
+  function copyDeepSweepResultsAsCsv(modal, result) {
+    const btn = modal.querySelector("#copy-csv-btn");
+    const originalText = btn.textContent;
+    
+    const results = result.all_results || [];
+    const headers = ['Model', 'Config', 'Batched Throughput (tok/s)', 'PP Avg', 'TG Avg', 'Latency P50 (ms)', 'Ctx Size', 'Batch', 'Threads', 'Cache', 'Parallel Sweep', 'Status', 'Error'];
+    
+    const rows = results.map(r => {
+      const c = r.config || {};
+      const pr = r.parallel_results || [];
+      const sweepInfo = pr.length > 0 ? 
+        pr.map(p => `pl=${p.parallel}:${p.throughput?.toFixed(0) || 0}`).join("; ") :
+        "N/A";
+      
+      const filteredConfig = Object.entries(c)
+        .filter(([k]) => ["n_gpu_layers", "gpu_layers", "batch_size", "ubatch_size", 
+          "threads", "threads_batch", "cache_type_k", "cache_type_v", 
+          "flash_attn", "ctx_size", "parallel", "numa", "numa_value",
+          "cpu_affinity", "cpu_strict", "spec_type", "spec_draft_n_max",
+          "cache_reuse", "cache_ram", "swa_full"].includes(k))
+        .map(([k,v]) => `${k}=${v}`)
+        .join('; ');
+      
+      const batchedThroughput = r.success && r.batched_throughput ? r.batched_throughput.toFixed(1) : 'N/A';
+      const ppAvg = r.success && r.pp_avg ? r.pp_avg.toFixed(1) : 'N/A';
+      const tgAvg = r.success && r.tg_avg ? r.tg_avg.toFixed(1) : 'N/A';
+      const latency = r.success && r.latency_p50 ? r.latency_p50.toFixed(1) : 'N/A';
+      const status = r.success ? 'Success' : 'Failed';
+      const error = r.error || '';
+      
+      return [result.model, filteredConfig, batchedThroughput, ppAvg, tgAvg, latency, c.ctx_size || 'N/A', c.batch_size || 'N/A', c.threads || 'N/A', c.cache_type_k || 'N/A', sweepInfo, status, error]
+        .map(v => `"${String(v).replace(/"/g, '""')}"`)
+        .join(',');
+    });
+    
+    const csv = [headers.join(','), ...rows].join('\n');
+    
+    navigator.clipboard.writeText(csv)
+      .then(() => {
+        btn.textContent = "✓ Copied!";
+        btn.style.background = "var(--green)";
+        setTimeout(() => {
+          btn.textContent = originalText;
+          btn.style.background = "";
+        }, 2000);
+      })
+      .catch(err => {
+        btn.textContent = "✗ Failed";
+        btn.style.background = "var(--red)";
+        console.error("Failed to copy CSV:", err);
+        setTimeout(() => {
+          btn.textContent = originalText;
+          btn.style.background = "";
+        }, 2000);
+      });
   }
 
   // Modal to display benchmark results
@@ -3494,6 +3820,7 @@ content.querySelectorAll('.panel-section h3').forEach(h3 => {
 
     const modal = document.createElement("div");
     modal.id = "benchmark-results-modal";
+    modal.className = "benchmark-modal";
     modal.style.cssText = `
       position: fixed; top: 0; left: 0; width: 100%; height: 100%;
       background: rgba(0,0,0,0.5); z-index: 10000;
@@ -3509,78 +3836,253 @@ content.querySelectorAll('.panel-section h3').forEach(h3 => {
       </div>
     ` : "";
 
-const results = result.benchmark_results || [];
+    const results = result.benchmark_results || [];
     const cacheKey = result.cache_key || "N/A";
-    const resultsHtml = results.length > 0 ? `
-      <table style="width: 100%; border-collapse: collapse; font-size: 0.75rem;">
-        <thead>
-          <tr style="background: var(--surface2);">
-            <th style="padding: 0.5rem; text-align: left; border-bottom: 1px solid var(--border);">Config</th>
-            <th style="padding: 0.5rem; text-align: center; border-bottom: 1px solid var(--border);">Type</th>
-            <th style="padding: 0.5rem; text-align: center; border-bottom: 1px solid var(--border);">Date/Time</th>
-            <th style="padding: 0.5rem; text-align: center; border-bottom: 1px solid var(--border);">Target</th>
-            <th style="padding: 0.5rem; text-align: right; border-bottom: 1px solid var(--border);">Tokens/s</th>
-            <th style="padding: 0.5rem; text-align: right; border-bottom: 1px solid var(--border);">Latency (ms)</th>
-            <th style="padding: 0.5rem; text-align: center; border-bottom: 1px solid var(--border);">Status</th>
-          </tr>
-        </thead>
-        <tbody>
-          ${results.map((r, idx) => {
-            // Filter config to only show relevant benchmark parameters
-            const benchmarkParamKeys = new Set([
-              "n_gpu_layers", "gpu_layers", "batch_size", "ubatch_size", 
-              "threads", "threads_batch", "cache_type_k", "cache_type_v", 
-              "flash_attn", "ctx_size", "parallel", "numa", "numa_value",
-              "cpu_affinity", "cpu_strict", "spec_type", "spec_draft_n_max",
-              "cache_reuse", "cache_ram", "swa_full"
-            ]);
-            const filteredConfig = r.config ? Object.entries(r.config)
-              .filter(([k]) => benchmarkParamKeys.has(k))
-              .map(([k,v]) => `${k}=${v}`)
-              .join(', ') : 'N/A';
-            
-            // Format timestamp
-            let dateStr = 'N/A';
-            if (r.timestamp) {
-              const date = new Date(r.timestamp * 1000);
-              dateStr = date.toLocaleString();
-            }
-            
-            // Test type
-            const testType = r.test_type || (r.optimization_target === 'current_config_test' ? 'custom' : 'automatic');
-            const typeBadge = testType === 'custom' 
-              ? '<span style="background: var(--blue); color: white; padding: 0.15rem 0.5rem; border-radius: 3px; font-size: 0.7rem;">Custom</span>'
-              : '<span style="background: var(--green); color: white; padding: 0.15rem 0.5rem; border-radius: 3px; font-size: 0.7rem;">Auto</span>';
-            
-            // Optimization target
-            const target = r.optimization_target || result.optimization_target || 'balanced';
-            
-            return `
-            <tr style="border-bottom: 1px solid var(--border); ${r.success ? '' : 'opacity: 0.6;'}">
-              <td style="padding: 0.5rem; font-family: monospace; font-size: 0.7rem;">${filteredConfig}</td>
-              <td style="padding: 0.5rem; text-align: center;">${typeBadge}</td>
-              <td style="padding: 0.5rem; text-align: center; font-size: 0.7rem;">${dateStr}</td>
-              <td style="padding: 0.5rem; text-align: center; text-transform: capitalize;">${target}</td>
-              <td style="padding: 0.5rem; text-align: right; ${r.success && r.tg_avg === Math.max(...results.filter(x => x.success).map(x => x.tg_avg)) ? 'font-weight: bold; color: var(--green);' : ''}">
-                ${r.success && r.tg_avg ? r.tg_avg.toFixed(1) : 'N/A'}
-              </td>
-              <td style="padding: 0.5rem; text-align: right;">
-                ${r.success && r.tg_avg ? (1000 / r.tg_avg).toFixed(1) : 'N/A'}
-              </td>
-              <td style="padding: 0.5rem; text-align: center;">
-                ${r.success ? '<span style="color: var(--green);">✓</span>' : '<span style="color: var(--red);">✗</span>'}
-              </td>
-            </tr>`;
-          }).join('')}
-        </tbody>
-      </table>
-    ` : '<p style="color: var(--muted);">No benchmark results available</p>';
+    const optimalSettings = result.optimal_settings || {};
+
+    // Filter successful results for statistics
+    const successfulResults = results.filter(r => r.success && r.tg_avg != null);
+    const failedResults = results.filter(r => !r.success);
+
+    // Calculate summary statistics
+    const throughputValues = successfulResults.map(r => r.tg_avg).sort((a, b) => a - b);
+    const bestThroughput = throughputValues.length > 0 ? throughputValues[throughputValues.length - 1] : 0;
+    const worstThroughput = throughputValues.length > 0 ? throughputValues[0] : 0;
+    const meanThroughput = throughputValues.length > 0 
+      ? throughputValues.reduce((a, b) => a + b, 0) / throughputValues.length 
+      : 0;
+    const medianThroughput = throughputValues.length > 0
+      ? throughputValues[Math.floor(throughputValues.length / 2)]
+      : 0;
+    const stdDevThroughput = throughputValues.length > 1
+      ? Math.sqrt(throughputValues.reduce((sum, val) => sum + Math.pow(val - meanThroughput, 2), 0) / (throughputValues.length - 1))
+      : 0;
+
+    // Group results by ctx_size
+    const resultsByCtx = {};
+    results.forEach(r => {
+      const ctxSize = r.config?.ctx_size || 'unknown';
+      if (!resultsByCtx[ctxSize]) resultsByCtx[ctxSize] = [];
+      resultsByCtx[ctxSize].push(r);
+    });
+
+    // Sort ctx sizes (numeric)
+    const sortedCtxSizes = Object.keys(resultsByCtx).sort((a, b) => {
+      const na = parseInt(a) || 0;
+      const nb = parseInt(b) || 0;
+      return na - nb;
+    });
+
+    // Generate sparkline data (throughput by config index)
+    const sparklineData = successfulResults.map((r, idx) => ({ x: idx, y: r.tg_avg }));
+
+    // Function to determine cell color class based on value relative to best/worst
+    function getCellClass(value, best, worst, higherIsBetter = true) {
+      if (value == null || best === worst) return '';
+      const normalized = (value - worst) / (best - worst);
+      if (higherIsBetter) {
+        if (normalized >= 0.8) return 'cell-best';
+        if (normalized >= 0.5) return 'cell-good';
+        return 'cell-poor';
+      } else {
+        if (normalized <= 0.2) return 'cell-best';
+        if (normalized <= 0.5) return 'cell-good';
+        return 'cell-poor';
+      }
+    }
+
+    // Function to calculate relative performance
+    function getRelativePerf(value, baseline, best) {
+      if (value == null || baseline == null) return '';
+      const vsBaseline = ((value - baseline) / baseline) * 100;
+      const vsBest = best > 0 ? ((value - best) / best) * 100 : 0;
+      
+      // Show vs best if not the best, otherwise vs baseline
+      if (value === best) {
+        return `<span class="relative-perf positive">+${vsBaseline.toFixed(1)}% vs baseline</span>`;
+      }
+      return `<span class="relative-perf negative">${vsBest.toFixed(1)}% vs best</span>`;
+    }
+
+    // Build results table grouped by ctx_size
+    let resultsHtml = '';
+    if (results.length > 0) {
+      // Summary stats panel
+      resultsHtml += `
+        <div class="benchmark-summary" style="margin-bottom: 1rem;">
+          <div class="benchmark-summary-item">
+            <span class="benchmark-summary-label">Configs Tested</span>
+            <span class="benchmark-summary-value">${results.length}</span>
+          </div>
+          <div class="benchmark-summary-item">
+            <span class="benchmark-summary-label">Successful</span>
+            <span class="benchmark-summary-value">${successfulResults.length}</span>
+          </div>
+          <div class="benchmark-summary-item">
+            <span class="benchmark-summary-label">Failed</span>
+            <span class="benchmark-summary-value" style="color: var(--red);">${failedResults.length}</span>
+          </div>
+          <div class="benchmark-summary-item">
+            <span class="benchmark-summary-label">Best Throughput</span>
+            <span class="benchmark-summary-value best">${bestThroughput.toFixed(1)} tok/s</span>
+          </div>
+          <div class="benchmark-summary-item">
+            <span class="benchmark-summary-label">Mean Throughput</span>
+            <span class="benchmark-summary-value">${meanThroughput.toFixed(1)} tok/s</span>
+          </div>
+          <div class="benchmark-summary-item">
+            <span class="benchmark-summary-label">Median Throughput</span>
+            <span class="benchmark-summary-value">${medianThroughput.toFixed(1)} tok/s</span>
+          </div>
+          <div class="benchmark-summary-item">
+            <span class="benchmark-summary-label">Std Dev</span>
+            <span class="benchmark-summary-value">${stdDevThroughput.toFixed(1)} tok/s</span>
+          </div>
+        </div>
+      `;
+
+      // Toolbar with actions
+      resultsHtml += `
+        <div class="benchmark-modal-toolbar" style="margin-bottom: 1rem;">
+          <button class="btn btn-primary" id="apply-best-settings-btn" title="Apply the best configuration to this model">
+            ✨ Apply Best Settings
+          </button>
+          <button class="btn btn-copy" id="copy-json-btn" title="Copy all results as JSON">
+            📋 Copy JSON
+          </button>
+          <button class="btn btn-copy" id="copy-csv-btn" title="Copy all results as CSV">
+            📊 Copy CSV
+          </button>
+          <button class="btn btn-secondary" id="toggle-all-groups-btn" title="Expand/collapse all context size groups">
+            📁 Toggle All Groups
+          </button>
+        </div>
+      `;
+
+      // Build grouped tables
+      sortedCtxSizes.forEach((ctxSize, groupIdx) => {
+        const groupResults = resultsByCtx[ctxSize];
+        const groupSuccessful = groupResults.filter(r => r.success && r.tg_avg != null);
+        const groupBest = groupSuccessful.length > 0 
+          ? Math.max(...groupSuccessful.map(r => r.tg_avg)) 
+          : 0;
+        const groupWorst = groupSuccessful.length > 0 
+          ? Math.min(...groupSuccessful.map(r => r.tg_avg)) 
+          : 0;
+
+        // Sort group results by throughput descending
+        groupResults.sort((a, b) => (b.tg_avg || 0) - (a.tg_avg || 0));
+
+        const groupId = `ctx-group-${ctxSize.replace(/[^a-zA-Z0-9]/g, '_')}`;
+        
+        resultsHtml += `
+          <div class="ctx-group" id="${groupId}">
+            <div class="ctx-group-header" data-group="${groupId}-body">
+              <div>
+                <span class="ctx-group-title">Context Size: ${ctxSize}</span>
+                <span class="ctx-group-count"> (${groupResults.length} configs, ${groupSuccessful.length} successful)</span>
+                ${groupBest > 0 ? `<span class="best-config-badge">Best: ${groupBest.toFixed(1)} tok/s</span>` : ''}
+              </div>
+              <span class="expand-icon">▼</span>
+            </div>
+            <div class="ctx-group-body" id="${groupId}-body">
+              <table class="benchmark-table">
+                <thead>
+                  <tr>
+                    <th data-sort="config">Config</th>
+                    <th data-sort="type">Type</th>
+                    <th data-sort="date">Date/Time</th>
+                    <th data-sort="target">Target</th>
+                    <th data-sort="throughput" class="sort-numeric">Tokens/s</th>
+                    <th data-sort="latency" class="sort-numeric">Latency (ms)</th>
+                    <th data-sort="sparkline">Trend</th>
+                    <th data-sort="status">Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+        `;
+
+        groupResults.forEach((r, idx) => {
+          const benchmarkParamKeys = new Set([
+            "n_gpu_layers", "gpu_layers", "batch_size", "ubatch_size", 
+            "threads", "threads_batch", "cache_type_k", "cache_type_v", 
+            "flash_attn", "ctx_size", "parallel", "numa", "numa_value",
+            "cpu_affinity", "cpu_strict", "spec_type", "spec_draft_n_max",
+            "cache_reuse", "cache_ram", "swa_full"
+          ]);
+          const filteredConfig = r.config ? Object.entries(r.config)
+            .filter(([k]) => benchmarkParamKeys.has(k))
+            .map(([k,v]) => `${k}=${v}`)
+            .join(', ') : 'N/A';
+          
+          let dateStr = 'N/A';
+          if (r.timestamp) {
+            const date = new Date(r.timestamp * 1000);
+            dateStr = date.toLocaleString();
+          }
+          
+          const testType = r.test_type || (r.optimization_target === 'current_config_test' ? 'custom' : 'automatic');
+          const typeBadge = testType === 'custom' 
+            ? '<span class="chip" style="background: var(--blue)20; color: var(--blue);">Custom</span>'
+            : '<span class="chip ok">Auto</span>';
+          
+          const target = r.optimization_target || result.optimization_target || 'balanced';
+          
+          const isBest = r.success && r.tg_avg === groupBest && groupBest > 0;
+          const rowClass = r.success ? (isBest ? 'best-row' : '') : 'failed';
+          
+          // Throughput cell with relative performance
+          let throughputCell = 'N/A';
+          let latencyCell = 'N/A';
+          let relativePerf = '';
+          if (r.success && r.tg_avg != null) {
+            throughputCell = r.tg_avg.toFixed(1);
+            latencyCell = (1000 / r.tg_avg).toFixed(1);
+            relativePerf = getRelativePerf(r.tg_avg, worstThroughput, bestThroughput);
+          }
+          
+          const throughputCellClass = r.success ? getCellClass(r.tg_avg, bestThroughput, worstThroughput, true) : '';
+          // For latency (lower is better), bestThroughput gives lowest latency, worstThroughput gives highest
+          const latencyCellClass = r.success ? getCellClass(1000/r.tg_avg, 1000/bestThroughput, 1000/worstThroughput, false) : '';
+
+          // Sparkline canvas (will be drawn after DOM insertion)
+          const sparklineId = `sparkline-${groupId}-${idx}`;
+
+          // Error tooltip for failed configs
+          let statusCell = r.success 
+            ? '<span style="color: var(--green);">✓</span>' 
+            : `<span class="error-tooltip" data-error="${he(r.error || 'Unknown error')}" style="color: var(--red);">✗</span>`;
+
+          resultsHtml += `
+            <tr class="${rowClass}" data-config='${he(JSON.stringify(r.config || {}))}'>
+              <td style="font-family: monospace; font-size: 0.7rem;">${filteredConfig}</td>
+              <td style="text-align: center;">${typeBadge}</td>
+              <td style="text-align: center; font-size: 0.7rem;">${dateStr}</td>
+              <td style="text-align: center; text-transform: capitalize;">${target}</td>
+              <td class="${throughputCellClass}" style="text-align: right;">${throughputCell}${relativePerf}</td>
+              <td class="${latencyCellClass}" style="text-align: right;">${latencyCell}</td>
+              <td class="sparkline-cell"><canvas id="${sparklineId}" class="sparkline-canvas" width="150" height="24"></canvas></td>
+              <td style="text-align: center;">${statusCell}</td>
+            </tr>
+          `;
+        });
+
+        resultsHtml += `
+                </tbody>
+              </table>
+            </div>
+          </div>
+        `;
+      });
+    } else {
+      resultsHtml = '<p style="color: var(--muted); text-align: center; padding: 2rem;">No benchmark results available</p>';
+    }
 
     modal.innerHTML = `
-      <div style="background: var(--surface); border-radius: 8px; padding: 1.5rem; max-width: 1000px; max-height: 80vh; overflow: auto; width: 95%; box-shadow: 0 4px 20px rgba(0,0,0,0.3);">
-        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem;">
-          <h2 style="margin: 0;">Benchmark Results</h2>
-          <button id="close-benchmark-modal" style="background: none; border: none; font-size: 1.5rem; cursor: pointer; color: var(--muted);">&times;</button>
+      <div class="benchmark-modal" style="max-width: 1200px; max-height: 90vh; overflow: auto; width: 95%;">
+        <div class="benchmark-modal-header">
+          <h2>Benchmark Results: ${result.model}</h2>
+          <button class="benchmark-modal-close" id="close-benchmark-modal" aria-label="Close">&times;</button>
         </div>
         <div style="margin-bottom: 1rem; padding: 0.75rem; background: var(--surface2); border-radius: 4px; font-size: 0.85rem;">
           <strong>Model:</strong> ${result.model} | 
@@ -3595,7 +4097,7 @@ const results = result.benchmark_results || [];
         ${hwInfo}
         <div style="margin-bottom: 1rem;">
           <strong>Optimal Settings Applied:</strong>
-          <pre style="background: var(--surface2); padding: 0.75rem; border-radius: 4px; font-size: 0.75rem; overflow: auto; max-height: 200px; margin-top: 0.5rem;">${JSON.stringify(result.optimal_settings, null, 2)}</pre>
+          <pre style="background: var(--surface2); padding: 0.75rem; border-radius: 4px; font-size: 0.75rem; overflow: auto; max-height: 200px; margin-top: 0.5rem;">${JSON.stringify(optimalSettings, null, 2)}</pre>
         </div>
         <div>
           <strong>All Benchmark Results (${results.length} configurations tested):</strong>
@@ -3605,14 +4107,409 @@ const results = result.benchmark_results || [];
     `;
 
     document.body.appendChild(modal);
-    
+
+    // Initialize modal functionality
+    initializeBenchmarkModal(modal, result, {
+      successfulResults,
+      failedResults,
+      bestThroughput,
+      worstThroughput,
+      meanThroughput,
+      medianThroughput,
+      stdDevThroughput,
+      sparklineData,
+      resultsByCtx,
+      sortedCtxSizes,
+      optimalSettings
+    });
+  }
+
+  // Initialize benchmark modal event handlers and features
+  function initializeBenchmarkModal(modal, result, data) {
+    const { successfulResults, failedResults, bestThroughput, worstThroughput, 
+      meanThroughput, medianThroughput, stdDevThroughput, sparklineData,
+      resultsByCtx, sortedCtxSizes, optimalSettings } = data;
+
+    // Restore persisted modal position/size (modal is now in DOM)
+    const persistedState = JSON.parse(localStorage.getItem('benchmarkModalState') || '{}');
+    const modalContent = modal.querySelector('.benchmark-modal');
+    if (modalContent && persistedState.width && persistedState.height) {
+      modalContent.style.width = persistedState.width;
+      modalContent.style.height = persistedState.height;
+      if (persistedState.top) modalContent.style.top = persistedState.top;
+      if (persistedState.left) modalContent.style.left = persistedState.left;
+    }
+
     // Close handlers
-    modal.querySelector("#close-benchmark-modal").onclick = () => modal.remove();
-    modal.onclick = (e) => { if (e.target === modal) modal.remove(); };
+    const closeModal = () => {
+      // Persist modal state
+      const modalContent = modal.querySelector('.benchmark-modal');
+      if (modalContent) {
+        const state = {
+          width: modalContent.style.width,
+          height: modalContent.style.height,
+          top: modalContent.style.top,
+          left: modalContent.style.left
+        };
+        localStorage.setItem('benchmarkModalState', JSON.stringify(state));
+      }
+      modal.remove();
+    };
+
+    modal.querySelector("#close-benchmark-modal").onclick = closeModal;
+    modal.onclick = (e) => { if (e.target === modal) closeModal(); };
     
     // ESC key to close
-    const escHandler = (e) => { if (e.key === "Escape") { modal.remove(); document.removeEventListener("keydown", escHandler); }};
+    const escHandler = (e) => { if (e.key === "Escape") { closeModal(); document.removeEventListener("keydown", escHandler); }};
     document.addEventListener("keydown", escHandler);
+
+    // Draw sparklines
+    drawSparklines(modal, sparklineData, bestThroughput, worstThroughput);
+
+    // Sortable table headers
+    setupSortableTables(modal);
+
+    // Expandable ctx_size groups
+    setupExpandableGroups(modal);
+
+    // Apply Best Settings button
+    const applyBtn = modal.querySelector("#apply-best-settings-btn");
+    if (applyBtn) {
+      applyBtn.onclick = () => applyBestSettings(modal, result, optimalSettings);
+    }
+
+    // Copy JSON button
+    const copyJsonBtn = modal.querySelector("#copy-json-btn");
+    if (copyJsonBtn) {
+      copyJsonBtn.onclick = () => copyResultsAsJson(modal, result);
+    }
+
+    // Copy CSV button
+    const copyCsvBtn = modal.querySelector("#copy-csv-btn");
+    if (copyCsvBtn) {
+      copyCsvBtn.onclick = () => copyResultsAsCsv(modal, result);
+    }
+
+    // Toggle all groups button
+    const toggleBtn = modal.querySelector("#toggle-all-groups-btn");
+    if (toggleBtn) {
+      toggleBtn.onclick = () => toggleAllGroups(modal);
+    }
+  }
+
+  // Draw sparkline mini-charts
+  function drawSparklines(modal, sparklineData, bestThroughput, worstThroughput) {
+    const canvases = modal.querySelectorAll('.sparkline-canvas');
+    if (canvases.length === 0 || sparklineData.length === 0) return;
+
+    // We only draw one sparkline per group showing the trend across configs
+    // For simplicity, draw the same sparkline in each row of a group (showing all configs)
+    canvases.forEach((canvas, idx) => {
+      const ctx = canvas.getContext('2d');
+      const width = canvas.width;
+      const height = canvas.height;
+      
+      // Clear
+      ctx.clearRect(0, 0, width, height);
+      
+      // Draw background
+      ctx.fillStyle = 'rgba(255,255,255,0.02)';
+      ctx.fillRect(0, 0, width, height);
+      
+      // Calculate scaling
+      const maxVal = bestThroughput || 1;
+      const minVal = worstThroughput || 0;
+      const range = maxVal - minVal || 1;
+      
+      const padding = 2;
+      const plotWidth = width - 2 * padding;
+      const plotHeight = height - 2 * padding;
+      
+      // Draw line - use actual color value since CSS variables don't work in canvas
+      const greenColor = '#2ecc71';
+      ctx.beginPath();
+      ctx.strokeStyle = greenColor;
+      ctx.lineWidth = 1.5;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      
+      sparklineData.forEach((point, i) => {
+        const x = padding + (i / Math.max(1, sparklineData.length - 1)) * plotWidth;
+        const y = padding + plotHeight - ((point.y - minVal) / range) * plotHeight;
+        if (i === 0) {
+          ctx.moveTo(x, y);
+        } else {
+          ctx.lineTo(x, y);
+        }
+      });
+      ctx.stroke();
+      
+      // Draw best point
+      if (sparklineData.length > 0) {
+        const bestIdx = sparklineData.reduce((maxIdx, pt, i) => pt.y > sparklineData[maxIdx].y ? i : maxIdx, 0);
+        const bestPt = sparklineData[bestIdx];
+        const x = padding + (bestIdx / Math.max(1, sparklineData.length - 1)) * plotWidth;
+        const y = padding + plotHeight - ((bestPt.y - minVal) / range) * plotHeight;
+        ctx.beginPath();
+        ctx.fillStyle = greenColor;
+        ctx.arc(x, y, 3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    });
+  }
+
+  // Setup sortable table headers
+  function setupSortableTables(modal) {
+    const tables = modal.querySelectorAll('.benchmark-table');
+    tables.forEach(table => {
+      const headers = table.querySelectorAll('th[data-sort]');
+      headers.forEach(header => {
+        header.style.cursor = 'pointer';
+        header.onclick = () => sortTable(table, header);
+      });
+    });
+  }
+
+  // Sort table by column
+  function sortTable(table, header) {
+    const sortKey = header.dataset.sort;
+    const isNumeric = header.classList.contains('sort-numeric');
+    const tbody = table.querySelector('tbody');
+    const rows = Array.from(tbody.querySelectorAll('tr'));
+    
+    // Determine sort direction
+    const currentAsc = header.classList.contains('sorted-asc');
+    const currentDesc = header.classList.contains('sorted-desc');
+    let direction = 'asc';
+    if (currentAsc) direction = 'desc';
+    else if (currentDesc) direction = 'asc';
+    
+    // Update header classes
+    table.querySelectorAll('th').forEach(h => {
+      h.classList.remove('sorted-asc', 'sorted-desc');
+    });
+    header.classList.add(direction === 'asc' ? 'sorted-asc' : 'sorted-desc');
+    
+    // Sort rows
+    rows.sort((a, b) => {
+      let aVal, bVal;
+      
+      switch (sortKey) {
+        case 'config':
+          aVal = a.cells[0].textContent.trim();
+          bVal = b.cells[0].textContent.trim();
+          break;
+        case 'type':
+          aVal = a.cells[1].textContent.trim();
+          bVal = b.cells[1].textContent.trim();
+          break;
+        case 'date':
+          aVal = a.cells[2].textContent.trim();
+          bVal = b.cells[2].textContent.trim();
+          break;
+        case 'target':
+          aVal = a.cells[3].textContent.trim();
+          bVal = b.cells[3].textContent.trim();
+          break;
+        case 'throughput':
+          aVal = parseFloat(a.cells[4].textContent) || -Infinity;
+          bVal = parseFloat(b.cells[4].textContent) || -Infinity;
+          break;
+        case 'latency':
+          aVal = parseFloat(a.cells[5].textContent) || Infinity;
+          bVal = parseFloat(b.cells[5].textContent) || Infinity;
+          break;
+        case 'status':
+          aVal = a.cells[7].textContent.trim();
+          bVal = b.cells[7].textContent.trim();
+          break;
+        default:
+          return 0;
+      }
+      
+      if (isNumeric) {
+        return direction === 'asc' ? aVal - bVal : bVal - aVal;
+      } else {
+        const cmp = String(aVal).localeCompare(String(bVal));
+        return direction === 'asc' ? cmp : -cmp;
+      }
+    });
+    
+    // Re-append sorted rows
+    rows.forEach(row => tbody.appendChild(row));
+  }
+
+  // Setup expandable ctx_size groups
+  function setupExpandableGroups(modal) {
+    const headers = modal.querySelectorAll('.ctx-group-header');
+    headers.forEach(header => {
+      header.onclick = () => {
+        const bodyId = header.dataset.group;
+        const body = document.getElementById(bodyId);
+        if (body) {
+          const isCollapsed = header.classList.toggle('collapsed');
+          body.classList.toggle('collapsed', isCollapsed);
+        }
+      };
+    });
+  }
+
+  // Toggle all groups
+  function toggleAllGroups(modal) {
+    const headers = modal.querySelectorAll('.ctx-group-header');
+    const allCollapsed = Array.from(headers).every(h => h.classList.contains('collapsed'));
+    headers.forEach(header => {
+      const bodyId = header.dataset.group;
+      const body = document.getElementById(bodyId);
+      if (body) {
+        header.classList.toggle('collapsed', !allCollapsed);
+        body.classList.toggle('collapsed', !allCollapsed);
+      }
+    });
+  }
+
+  // Apply best settings to model
+  async function applyBestSettings(modal, result, optimalSettings) {
+    const btn = modal.querySelector("#apply-best-settings-btn");
+    const originalText = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = "Applying...";
+    
+    try {
+      const response = await fetch('/api/model/update', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: result.model,
+          config: optimalSettings
+        })
+      });
+      
+      const data = await response.json();
+      if (data.success) {
+        btn.textContent = "✓ Applied!";
+        btn.style.background = "var(--green)";
+        // Refresh the model tile
+        if (window.renderTiles) {
+          window.renderTiles();
+        }
+        setTimeout(() => {
+          btn.textContent = originalText;
+          btn.style.background = "";
+          btn.disabled = false;
+        }, 2000);
+      } else {
+        throw new Error(data.error || "Failed to apply settings");
+      }
+    } catch (err) {
+      btn.textContent = "✗ Failed";
+      btn.style.background = "var(--red)";
+      console.error("Failed to apply best settings:", err);
+      alert(`Failed to apply best settings: ${err.message}`);
+      setTimeout(() => {
+        btn.textContent = originalText;
+        btn.style.background = "";
+        btn.disabled = false;
+      }, 2000);
+    }
+  }
+
+  // Copy results as JSON
+  function copyResultsAsJson(modal, result) {
+    const btn = modal.querySelector("#copy-json-btn");
+    const originalText = btn.textContent;
+    
+    const exportData = {
+      model: result.model,
+      optimization_target: result.optimization_target,
+      duration_sec: result.duration_sec,
+      cached: result.cached,
+      cache_key: result.cache_key,
+      hardware_info: result.hardware_info,
+      optimal_settings: result.optimal_settings,
+      benchmark_results: result.benchmark_results,
+      exported_at: new Date().toISOString()
+    };
+    
+    navigator.clipboard.writeText(JSON.stringify(exportData, null, 2))
+      .then(() => {
+        btn.textContent = "✓ Copied!";
+        btn.style.background = "var(--green)";
+        setTimeout(() => {
+          btn.textContent = originalText;
+          btn.style.background = "";
+        }, 2000);
+      })
+      .catch(err => {
+        btn.textContent = "✗ Failed";
+        btn.style.background = "var(--red)";
+        console.error("Failed to copy JSON:", err);
+        setTimeout(() => {
+          btn.textContent = originalText;
+          btn.style.background = "";
+        }, 2000);
+      });
+  }
+
+  // Copy results as CSV
+  function copyResultsAsCsv(modal, result) {
+    const btn = modal.querySelector("#copy-csv-btn");
+    const originalText = btn.textContent;
+    
+    const results = result.benchmark_results || [];
+    const headers = ['Model', 'Config', 'Type', 'Date/Time', 'Target', 'Throughput (tok/s)', 'Latency (ms)', 'Status', 'Error'];
+    
+    const rows = results.map(r => {
+      const benchmarkParamKeys = new Set([
+        "n_gpu_layers", "gpu_layers", "batch_size", "ubatch_size", 
+        "threads", "threads_batch", "cache_type_k", "cache_type_v", 
+        "flash_attn", "ctx_size", "parallel", "numa", "numa_value",
+        "cpu_affinity", "cpu_strict", "spec_type", "spec_draft_n_max",
+        "cache_reuse", "cache_ram", "swa_full"
+      ]);
+      const filteredConfig = r.config ? Object.entries(r.config)
+        .filter(([k]) => benchmarkParamKeys.has(k))
+        .map(([k,v]) => `${k}=${v}`)
+        .join('; ') : 'N/A';
+      
+      let dateStr = 'N/A';
+      if (r.timestamp) {
+        const date = new Date(r.timestamp * 1000);
+        dateStr = date.toLocaleString();
+      }
+      
+      const testType = r.test_type || (r.optimization_target === 'current_config_test' ? 'custom' : 'automatic');
+      const target = r.optimization_target || result.optimization_target || 'balanced';
+      const throughput = r.success && r.tg_avg ? r.tg_avg.toFixed(1) : 'N/A';
+      const latency = r.success && r.tg_avg ? (1000 / r.tg_avg).toFixed(1) : 'N/A';
+      const status = r.success ? 'Success' : 'Failed';
+      const error = r.error || '';
+      
+      return [result.model, filteredConfig, testType, dateStr, target, throughput, latency, status, error]
+        .map(v => `"${String(v).replace(/"/g, '""')}"`)
+        .join(',');
+    });
+    
+    const csv = [headers.join(','), ...rows].join('\n');
+    
+    navigator.clipboard.writeText(csv)
+      .then(() => {
+        btn.textContent = "✓ Copied!";
+        btn.style.background = "var(--green)";
+        setTimeout(() => {
+          btn.textContent = originalText;
+          btn.style.background = "";
+        }, 2000);
+      })
+      .catch(err => {
+        btn.textContent = "✗ Failed";
+        btn.style.background = "var(--red)";
+        console.error("Failed to copy CSV:", err);
+        setTimeout(() => {
+          btn.textContent = originalText;
+          btn.style.background = "";
+        }, 2000);
+      });
   }
 
   // Attach start model button listener

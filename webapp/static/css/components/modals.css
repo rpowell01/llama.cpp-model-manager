@@ -384,3 +384,339 @@
 #add-model-modal #search-results div:last-child {
   border-bottom: none;
 }
+
+/* ==========================================================================
+   Benchmark Results Modal Styles
+   ========================================================================== */
+
+.benchmark-modal {
+  background: var(--surface);
+  border: 1px solid var(--surface2);
+  border-radius: 12px;
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
+  max-width: 1200px;
+  width: 95%;
+  max-height: 90vh;
+  overflow: auto;
+  position: relative;
+  margin: 1rem;
+}
+
+/* Sortable table headers */
+.benchmark-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.75rem;
+}
+
+.benchmark-table th {
+  padding: 0.5rem;
+  text-align: left;
+  border-bottom: 2px solid var(--border);
+  background: var(--surface2);
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+  transition: background-color 0.15s ease;
+}
+
+.benchmark-table th:hover {
+  background: var(--surface3);
+}
+
+.benchmark-table th.sorted-asc::after {
+  content: " ▲";
+  font-size: 0.7em;
+  color: var(--green);
+  margin-left: 0.25rem;
+}
+
+.benchmark-table th.sorted-desc::after {
+  content: " ▼";
+  font-size: 0.7em;
+  color: var(--red);
+  margin-left: 0.25rem;
+}
+
+.benchmark-table td {
+  padding: 0.4rem 0.5rem;
+  border-bottom: 1px solid var(--border);
+  vertical-align: middle;
+}
+
+.benchmark-table tbody tr:hover {
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.benchmark-table tbody tr.failed {
+  opacity: 0.5;
+  background: rgba(231, 76, 60, 0.05);
+}
+
+/* Color-coded cells */
+.cell-best {
+  background: rgba(46, 204, 113, 0.15) !important;
+  font-weight: 600;
+}
+
+.cell-good {
+  background: rgba(241, 196, 15, 0.1) !important;
+}
+
+.cell-poor {
+  background: rgba(231, 76, 60, 0.1) !important;
+}
+
+/* Relative performance indicator */
+.relative-perf {
+  font-size: 0.7rem;
+  margin-left: 0.25rem;
+  font-weight: 500;
+}
+
+.relative-perf.positive {
+  color: var(--green);
+}
+
+.relative-perf.negative {
+  color: var(--red);
+}
+
+.relative-perf.neutral {
+  color: var(--text2);
+}
+
+/* Sparkline container */
+.sparkline-cell {
+  position: relative;
+  min-width: 100px;
+}
+
+.sparkline-canvas {
+  display: block;
+  width: 100%;
+  height: 24px;
+  max-width: 150px;
+}
+
+/* Error tooltip for failed configs */
+.error-tooltip {
+  position: relative;
+  cursor: help;
+}
+
+.error-tooltip::after {
+  content: attr(data-error);
+  position: absolute;
+  bottom: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  background: var(--red);
+  color: white;
+  padding: 0.4rem 0.75rem;
+  border-radius: 4px;
+  font-size: 0.7rem;
+  white-space: nowrap;
+  max-width: 300px;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.2s ease, visibility 0.2s ease;
+  z-index: 100;
+  pointer-events: none;
+  margin-bottom: 0.25rem;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+}
+
+.error-tooltip:hover::after {
+  opacity: 1;
+  visibility: visible;
+}
+
+/* Summary stats panel */
+.benchmark-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+  padding: 1rem;
+  background: var(--surface2);
+  border-radius: 8px;
+}
+
+.benchmark-summary-item {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.benchmark-summary-label {
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: var(--text2);
+}
+
+.benchmark-summary-value {
+  font-size: 1.1rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+.benchmark-summary-value.best {
+  color: var(--green);
+}
+
+/* Expandable ctx_size groups */
+.ctx-group {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  margin-bottom: 0.75rem;
+  overflow: hidden;
+}
+
+.ctx-group-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.75rem 1rem;
+  background: var(--surface2);
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 0.15s ease;
+}
+
+.ctx-group-header:hover {
+  background: var(--surface3);
+}
+
+.ctx-group-header .expand-icon {
+  transition: transform 0.2s ease;
+  font-size: 0.7rem;
+}
+
+.ctx-group-header.collapsed .expand-icon {
+  transform: rotate(-90deg);
+}
+
+.ctx-group-header .ctx-group-title {
+  font-weight: 600;
+  font-size: 0.85rem;
+}
+
+.ctx-group-header .ctx-group-count {
+  font-size: 0.75rem;
+  color: var(--text2);
+}
+
+.ctx-group-body {
+  overflow: hidden;
+  transition: max-height 0.3s ease-out;
+}
+
+.ctx-group-body.collapsed {
+  max-height: 0;
+}
+
+/* Modal toolbar */
+.benchmark-modal-toolbar {
+  display: flex;
+  gap: 0.5rem;
+  margin-bottom: 1rem;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.benchmark-modal-toolbar .btn {
+  padding: 0.4rem 0.85rem;
+  border: none;
+  border-radius: 6px;
+  font-size: 0.8rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: opacity 0.2s ease, transform 0.1s ease;
+}
+
+.benchmark-modal-toolbar .btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.benchmark-modal-toolbar .btn-primary {
+  background: var(--btn-run);
+  color: #fff;
+}
+
+.benchmark-modal-toolbar .btn-primary:hover:not(:disabled) {
+  opacity: 0.9;
+  transform: translateY(-1px);
+}
+
+.benchmark-modal-toolbar .btn-secondary {
+  background: var(--surface3);
+  color: var(--text);
+  border: 1px solid var(--border);
+}
+
+.benchmark-modal-toolbar .btn-secondary:hover:not(:disabled) {
+  background: var(--surface2);
+}
+
+.benchmark-modal-toolbar .btn-copy {
+  background: var(--blue);
+  color: #fff;
+}
+
+/* Modal header */
+.benchmark-modal-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 1rem;
+  padding-bottom: 0.75rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.benchmark-modal-header h2 {
+  margin: 0;
+  font-size: 1.1rem;
+}
+
+.benchmark-modal-close {
+  background: none;
+  border: none;
+  font-size: 1.5rem;
+  cursor: pointer;
+  color: var(--muted);
+  padding: 0.25rem;
+  line-height: 1;
+  border-radius: 4px;
+  transition: color 0.2s ease, background-color 0.2s ease;
+}
+
+.benchmark-modal-close:hover {
+  color: var(--text);
+  background: var(--surface2);
+}
+
+/* Best config badge */
+.best-config-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.25rem 0.6rem;
+  background: rgba(46, 204, 113, 0.15);
+  border: 1px solid var(--green);
+  border-radius: 4px;
+  font-size: 0.7rem;
+  color: var(--green);
+  font-weight: 600;
+  margin-left: 0.5rem;
+}
+
+/* Persisted modal state */
+.benchmark-modal[style*="width"] {
+  /* Modal will use persisted width/height/position from localStorage */
+}
