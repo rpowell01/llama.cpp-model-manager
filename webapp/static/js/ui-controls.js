@@ -4376,6 +4376,25 @@ async function showProxyMetrics(model) {
   }
   
   function renderMetricsTab(metrics, raw) {
+    // Helper to get first metric value
+    const getMetric = (key) => {
+      const m = metrics[key];
+      return (m && m.length > 0) ? m[0].value : null;
+    };
+    
+    // Calculate derived rates
+    const promptTokens = getMetric('llamacpp:prompt_tokens_total');
+    const promptSeconds = getMetric('llamacpp:prompt_seconds_total');
+    const genTokens = getMetric('llamacpp:tokens_predicted_total');
+    const genSeconds = getMetric('llamacpp:tokens_predicted_seconds_total');
+    
+    const promptEvalRate = (promptTokens !== null && promptSeconds !== null && promptSeconds > 0) 
+      ? (promptTokens / promptSeconds).toFixed(2) 
+      : 'N/A';
+    const genEvalRate = (genTokens !== null && genSeconds !== null && genSeconds > 0) 
+      ? (genTokens / genSeconds).toFixed(2) 
+      : 'N/A';
+    
     // Key metrics to highlight with tooltips
     const keyMetrics = [
       { key: 'llamacpp:prompt_tokens_total', label: 'Prompt Tokens Total', format: (v) => v.toLocaleString(), tooltip: 'Total number of prompt tokens processed by the model since proxy start' },
@@ -4383,6 +4402,9 @@ async function showProxyMetrics(model) {
       { key: 'llamacpp:tokens_predicted_total', label: 'Predicted Tokens Total', format: (v) => v.toLocaleString(), tooltip: 'Total number of generated/predicted tokens since proxy start' },
       { key: 'llamacpp:prompt_seconds_total', label: 'Prompt Processing Time (s)', format: (v) => v.toFixed(2), tooltip: 'Cumulative time spent processing prompt tokens (prefill phase) in seconds' },
       { key: 'llamacpp:tokens_predicted_seconds_total', label: 'Generation Time (s)', format: (v) => v.toFixed(2), tooltip: 'Cumulative time spent generating tokens (decode phase) in seconds' },
+      // Derived rate metrics
+      { key: 'prompt_eval_rate', label: 'Prompt Eval Rate (Tokens/s)', value: promptEvalRate, format: (v) => v, tooltip: 'Prompt tokens per second (prompt_tokens_total / prompt_seconds_total)' },
+      { key: 'gen_eval_rate', label: 'Gen Eval Rate (Tokens/s)', value: genEvalRate, format: (v) => v, tooltip: 'Generated tokens per second (tokens_predicted_total / tokens_predicted_seconds_total)' },
       { key: 'llamacpp:n_decode_total', label: 'Decode Calls', format: (v) => v.toLocaleString(), tooltip: 'Total number of decode iterations (forward passes) performed' },
       { key: 'llamacpp:n_tokens_max', label: 'Max Sequence Length', format: (v) => v.toLocaleString(), tooltip: 'Maximum sequence length (in tokens) observed across all requests' },
       { key: 'llamacpp:spec_decode_num_draft_tokens_total', label: 'Speculative Draft Tokens', format: (v) => v.toLocaleString(), tooltip: 'Total speculative draft tokens proposed by draft model (speculative decoding)' },
@@ -4406,10 +4428,17 @@ async function showProxyMetrics(model) {
     
     // Key metrics cards
     for (const km of keyMetrics) {
-      const metricData = metrics[km.key];
+      // Support both direct metric keys and pre-computed values (for derived metrics)
       let value = 'N/A';
-      if (metricData && metricData.length > 0) {
-        value = km.format(metricData[0].value);
+      if (km.value !== undefined) {
+        // Pre-computed derived metric
+        value = km.value === 'N/A' ? 'N/A' : km.format(km.value);
+      } else if (km.key) {
+        // Regular metric from metrics object
+        const metricData = metrics[km.key];
+        if (metricData && metricData.length > 0) {
+          value = km.format(metricData[0].value);
+        }
       }
       // Use native title attribute for tooltip (not clipped by modal overflow)
       const tooltipAttr = km.tooltip ? ` title="${he(km.tooltip).replace(/"/g, '&quot;')}"` : '';
