@@ -22,6 +22,7 @@ The Llama.cpp Model Manager is a Flask-based web application that provides:
 - **Slot KV cache persistence** — save/restore model context across sessions via llama-server slot files
 - **Mnemonic-proxy integration** — context masking, automatic recall, and semantic archiving for long conversations
 - **Performance metrics** — collect, scrape, and export per-model metrics (tokens/sec, ms/token, acceptance rates)
+- **Benchmark optimization** — empirical llama-bench / llama-batched-bench parameter sweep with real-time progress, cancellation, and historical comparison
 - **Hugging Face integration** — search and discover models from the Hugging Face Hub
 - **Model downloading** — background download management for GGUF model files
 - **System information** — hardware detection (CPU, GPU, memory), logs, and server health
@@ -173,6 +174,8 @@ llama.cpp-model-manager/
 │   ├── BENCHMARK_DESIGN.md
 │   ├── CODING_TEST_PROMPT.md
 │   ├── llama.cpp-parameters-reference.md
+│   ├── BENCHMARK_DESIGN.md
+│   ├── BENCHMARK_PROGRESS.md     # Benchmark progress & UI enhancements
 │   └── SCHEDULING_METRICS_INVESTIGATION.md
 ├── logs/                # Runtime log files (webapp.log, server.log, etc.)
 ├── README.md            # This file
