@@ -2423,6 +2423,7 @@ class BenchmarkOptimizer:
             log.info(f"Optimization completed for {model_path} ({len(all_benchmark_results)} total benchmark results, new_run: {new_benchmarks_run}, elapsed: {elapsed:.1f}s)")
             return result
         finally:
+            _clear_benchmark_progress(model_path)
             _unregister_optimizer(model_path)
     
     def run_single_benchmark(

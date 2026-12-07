@@ -4044,7 +4044,7 @@ content.querySelectorAll('.panel-section h3').forEach(h3 => {
           
           const throughputCellClass = r.success ? getCellClass(r.tg_avg, bestThroughput, worstThroughput, true) : '';
           // For latency (lower is better), bestThroughput gives lowest latency, worstThroughput gives highest.
-          // getCellClass normalization assumes best > worst, so swap for lower-is-better metrics.
+          // getCellClass normalization requires best > worst; for higherIsBetter=false, best=upper bound (highest latency), worst=lower bound (lowest latency).
           const latencyCellClass = r.success ? getCellClass(1000/r.tg_avg, 1000/worstThroughput, 1000/bestThroughput, false) : '';
 
           // Sparkline canvas (will be drawn after DOM insertion)
