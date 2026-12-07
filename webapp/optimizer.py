@@ -2150,6 +2150,23 @@ class BenchmarkOptimizer:
         _register_optimizer(model_path, self)
         
         try:
+            # Track start time for overall optimization progress
+            start_time = time.time()
+            
+            # Initialize progress tracking for overall optimization
+            _set_benchmark_progress(model_path, {
+                "phase": "initializing",
+                "current_config_index": 0,
+                "total_configs": 0,
+                "current_config": {},
+                "current_result": None,
+                "best_result": None,
+                "start_time": start_time,
+                "elapsed_sec": 0,
+            })
+            if progress_callback:
+                progress_callback(0, 0, {}, None)
+            
             # Get hardware and model info (call once and reuse)
             hardware_info = get_hardware_info()
          
@@ -2178,10 +2195,25 @@ class BenchmarkOptimizer:
                 log.info(f"Loaded {len(cached_benchmark_results)} cached benchmark results for {model_path}")
          
             log.info(f"Starting optimization for {model_path}")
-         
+          
             # Generate configuration combinations
             config_list = self.generate_config_combinations(hardware_info, model_info)
-         
+            
+            # Progress update after config generation
+            elapsed = time.time() - start_time
+            _set_benchmark_progress(model_path, {
+                "phase": "configuring",
+                "current_config_index": 0,
+                "total_configs": len(config_list),
+                "current_config": {},
+                "current_result": None,
+                "best_result": None,
+                "start_time": start_time,
+                "elapsed_sec": elapsed,
+            })
+            if progress_callback:
+                progress_callback(0, len(config_list), {}, None)
+          
             # Check for empty config list - fall back to heuristic immediately
             if not config_list:
                 log.warning("No benchmark configurations generated, falling back to heuristic settings")
@@ -2202,7 +2234,22 @@ class BenchmarkOptimizer:
                 # Save to cache to prevent repeated attempts
                 self._save_to_cache(cache_key, result, hardware_info)
                 
-                log.info(f"Optimization completed for {model_path} (via fallback: no configurations)")
+                # Final progress update for fallback path
+                elapsed = time.time() - start_time
+                _set_benchmark_progress(model_path, {
+                    "phase": "complete",
+                    "current_config_index": 0,
+                    "total_configs": 0,
+                    "current_config": {},
+                    "current_result": None,
+                    "best_result": heuristic_settings,
+                    "start_time": start_time,
+                    "elapsed_sec": elapsed,
+                })
+                if progress_callback:
+                    progress_callback(0, 0, {}, heuristic_settings)
+                
+                log.info(f"Optimization completed for {model_path} (via fallback: no configurations, elapsed: {elapsed:.1f}s)")
                 return result
             
             # Find which configs from config_list are missing from cached results
@@ -2268,7 +2315,22 @@ class BenchmarkOptimizer:
                             "fallback_reason": str(e)
                         }
                         self._save_to_cache(cache_key, result, hardware_info)
-                        log.info(f"Optimization completed for {model_path} (via fallback)")
+                        # Final progress update for fallback path
+                        elapsed = time.time() - start_time
+                        _set_benchmark_progress(model_path, {
+                            "phase": "complete",
+                            "current_config_index": 0,
+                            "total_configs": 0,
+                            "current_config": {},
+                            "current_result": None,
+                            "best_result": heuristic_settings,
+                            "start_time": start_time,
+                            "elapsed_sec": elapsed,
+                        })
+                        if progress_callback:
+                            progress_callback(0, 0, {}, heuristic_settings)
+                        
+                        log.info(f"Optimization completed for {model_path} (via fallback, elapsed: {elapsed:.1f}s)")
                         return result
             
             # Combine cached + new results
@@ -2283,6 +2345,21 @@ class BenchmarkOptimizer:
             
             # Run phase 2 for configs missing batched bench data
             if missing_phase2_configs:
+                # Progress update for phase 2 start
+                elapsed = time.time() - start_time
+                _set_benchmark_progress(model_path, {
+                    "phase": "batched_bench",
+                    "current_config_index": len(all_benchmark_results),
+                    "total_configs": len(all_benchmark_results),
+                    "current_config": {},
+                    "current_result": None,
+                    "best_result": None,
+                    "start_time": start_time,
+                    "elapsed_sec": elapsed,
+                })
+                if progress_callback:
+                    progress_callback(len(all_benchmark_results), len(all_benchmark_results), {}, None)
+                
                 log.info(f"Phase 2: Running llama-batched-bench for {len(missing_phase2_configs)} configs missing phase 2 data")
                 try:
                     phase2_results = self._run_batched_bench_phase(
@@ -2328,7 +2405,22 @@ class BenchmarkOptimizer:
             # Save to cache with all historical results
             self._save_to_cache(cache_key, result, hardware_info)
             
-            log.info(f"Optimization completed for {model_path} ({len(all_benchmark_results)} total benchmark results, new_run: {new_benchmarks_run})")
+            # Final progress update for overall optimization
+            elapsed = time.time() - start_time
+            _set_benchmark_progress(model_path, {
+                "phase": "complete",
+                "current_config_index": len(all_benchmark_results),
+                "total_configs": len(all_benchmark_results),
+                "current_config": {},
+                "current_result": None,
+                "best_result": optimal_config,
+                "start_time": start_time,
+                "elapsed_sec": elapsed,
+            })
+            if progress_callback:
+                progress_callback(len(all_benchmark_results), len(all_benchmark_results), {}, optimal_config)
+            
+            log.info(f"Optimization completed for {model_path} ({len(all_benchmark_results)} total benchmark results, new_run: {new_benchmarks_run}, elapsed: {elapsed:.1f}s)")
             return result
         finally:
             _unregister_optimizer(model_path)
