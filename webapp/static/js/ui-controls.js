@@ -4467,6 +4467,17 @@ async function showProxyMetrics(model) {
     
     const strata = strataContext;
     
+    // Strata metrics with tooltips
+    const strataMetrics = [
+      { key: 'active_tokens', label: 'Active Tokens', color: 'var(--text)', value: strata.active_tokens, tooltip: 'Currently active (in-context) tokens in the conversation context window' },
+      { key: 'virtual_tokens', label: 'Virtual Tokens', color: 'var(--accent)', value: strata.virtual_tokens, tooltip: 'Total virtual tokens including archived/evicted content managed by strata engine' },
+      { key: 'archived', label: 'Archived Messages', color: 'var(--warning)', value: strata.archived, tooltip: 'Number of messages/segments archived to long-term storage (KV archive)' },
+      { key: 'segments', label: 'Segments', color: 'var(--info)', value: strata.segments, tooltip: 'Number of context segments (contiguous token blocks) managed by strata' },
+      { key: 'recalls', label: 'Recalls', color: 'var(--success)', value: strata.recalls, tooltip: 'Number of times archived content was recalled back into active context' },
+      { key: 'cached_tokens', label: 'Cached Tokens', color: 'var(--text)', value: strata.cached_tokens, tooltip: 'Tokens currently cached in the strata engine (may include prefetched/adjacent)' },
+      { key: 'active_tokens_est', label: 'Active Est.', color: 'var(--text)', value: strata.active_tokens_est, tooltip: 'Estimated active tokens based on current segment and recall state' },
+    ];
+    
     return `
       <div style="margin-bottom: 1rem;">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem; flex-wrap: wrap; gap: 0.5rem;">
@@ -4483,34 +4494,39 @@ async function showProxyMetrics(model) {
           <span style="font-size: 0.7rem; background: var(--accent); color: var(--surface); padding: 0.1rem 0.4rem; border-radius: 4px;">LIVE</span>
         </div>
         <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 0.5rem;">
-          <div style="background: var(--surface); border-radius: 6px; padding: 0.75rem; text-align: center; border: 1px solid var(--surface3);">
-            <div style="font-size: 0.7rem; color: var(--text2); text-transform: uppercase; margin-bottom: 0.25rem;">Active Tokens</div>
-            <div style="font-size: 1.75rem; font-weight: 700; color: var(--text); font-family: monospace;">${he(strata.active_tokens?.toLocaleString() || 'N/A')}</div>
-          </div>
-          <div style="background: var(--surface); border-radius: 6px; padding: 0.75rem; text-align: center; border: 1px solid var(--surface3);">
-            <div style="font-size: 0.7rem; color: var(--text2); text-transform: uppercase; margin-bottom: 0.25rem;">Virtual Tokens</div>
-            <div style="font-size: 1.75rem; font-weight: 700; color: var(--accent); font-family: monospace;">${he(strata.virtual_tokens?.toLocaleString() || 'N/A')}</div>
-          </div>
-          <div style="background: var(--surface); border-radius: 6px; padding: 0.75rem; text-align: center; border: 1px solid var(--surface3);">
-            <div style="font-size: 0.7rem; color: var(--text2); text-transform: uppercase; margin-bottom: 0.25rem;">Archived Messages</div>
-            <div style="font-size: 1.75rem; font-weight: 700; color: var(--warning); font-family: monospace;">${he(strata.archived?.toLocaleString() || 'N/A')}</div>
-          </div>
-          <div style="background: var(--surface); border-radius: 6px; padding: 0.75rem; text-align: center; border: 1px solid var(--surface3);">
-            <div style="font-size: 0.7rem; color: var(--text2); text-transform: uppercase; margin-bottom: 0.25rem;">Segments</div>
-            <div style="font-size: 1.75rem; font-weight: 700; color: var(--info); font-family: monospace;">${he(strata.segments?.toLocaleString() || 'N/A')}</div>
-          </div>
-          <div style="background: var(--surface); border-radius: 6px; padding: 0.75rem; text-align: center; border: 1px solid var(--surface3);">
-            <div style="font-size: 0.7rem; color: var(--text2); text-transform: uppercase; margin-bottom: 0.25rem;">Recalls</div>
-            <div style="font-size: 1.75rem; font-weight: 700; color: var(--success); font-family: monospace;">${he(strata.recalls?.toLocaleString() || 'N/A')}</div>
-          </div>
-          <div style="background: var(--surface); border-radius: 6px; padding: 0.75rem; text-align: center; border: 1px solid var(--surface3);">
-            <div style="font-size: 0.7rem; color: var(--text2); text-transform: uppercase; margin-bottom: 0.25rem;">Cached Tokens</div>
-            <div style="font-size: 1.75rem; font-weight: 700; color: var(--text); font-family: monospace;">${he(strata.cached_tokens?.toLocaleString() || 'N/A')}</div>
-          </div>
-          <div style="background: var(--surface); border-radius: 6px; padding: 0.75rem; text-align: center; border: 1px solid var(--surface3);">
-            <div style="font-size: 0.7rem; color: var(--text2); text-transform: uppercase; margin-bottom: 0.25rem;">Active Est.</div>
-            <div style="font-size: 1.75rem; font-weight: 700; color: var(--text); font-family: monospace;">${he(strata.active_tokens_est?.toLocaleString() || 'N/A')}</div>
-          </div>
+          ${strataMetrics.map(sm => {
+            const val = sm.value?.toLocaleString() || 'N/A';
+            const tooltip = sm.tooltip ? `
+              <div class="metric-tooltip" style="
+                position: absolute;
+                bottom: 100%;
+                left: 50%;
+                transform: translateX(-50%);
+                margin-bottom: 8px;
+                padding: 0.5rem 0.75rem;
+                background: var(--surface);
+                color: var(--text);
+                border: 1px solid var(--surface3);
+                border-radius: 6px;
+                font-size: 0.75rem;
+                line-height: 1.4;
+                white-space: normal;
+                max-width: 280px;
+                z-index: 10;
+                box-shadow: 0 4px 12px rgba(0,0,0,0.3);
+                opacity: 0;
+                visibility: hidden;
+                transition: opacity 0.15s ease, visibility 0.15s ease;
+                pointer-events: none;
+              ">${he(sm.tooltip)}</div>
+            ` : '';
+            return `
+              <div class="metric-card" style="background: var(--surface); border-radius: 6px; padding: 0.75rem; text-align: center; border: 1px solid var(--surface3); position: relative;">
+                <div style="font-size: 0.7rem; color: var(--text2); text-transform: uppercase; margin-bottom: 0.25rem;">${he(sm.label)}${tooltip}</div>
+                <div style="font-size: 1.75rem; font-weight: 700; color: ${sm.color}; font-family: monospace;">${he(val)}</div>
+              </div>
+            `;
+          }).join('')}
         </div>
         <div style="margin-top: 0.5rem; font-size: 0.7rem; color: var(--text2);">
           Conversation: ${strata.conversation_id ? `<a href="#" class="strata-conversation-link" data-conversation-id="${he(strata.conversation_id)}" style="color: var(--accent); text-decoration: underline; cursor: pointer;">${he(strata.conversation_id)}</a>` : 'N/A'} | Mode: ${he(strata.mode || 'N/A')} | Segment: ${he(strata.segment || 'N/A')}
