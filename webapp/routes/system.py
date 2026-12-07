@@ -1751,11 +1751,15 @@ def api_benchmark_cancel():
     Response:
         {
             "success": bool,
-            "message": "string"
+            "message": "string",
+            "partial_results": {...},  # Optional: partial benchmark results if available
+            "completed_configs": int,  # Number of configs completed
+            "total_configs": int,      # Total configs planned
+            "cancelled": bool          # Whether cancellation was successful
         }
     """
     from flask import request
-    from webapp.optimizer import BenchmarkOptimizer, _get_running_optimizer
+    from webapp.optimizer import BenchmarkOptimizer, _get_running_optimizer, _get_benchmark_progress
     import webapp.config as config
     
     data = request.get_json(force=True) or {}
@@ -1798,19 +1802,71 @@ def api_benchmark_cancel():
         log.exception(f"Failed to resolve model path for '{model_name}'")
         return jsonify({"success": False, "message": f"Failed to resolve model path: {e}"}), 500
     
+    normalized_path = str(model_path)
+    
     # Look up the running optimizer for this model
     try:
-        optimizer = _get_running_optimizer(str(model_path))
+        optimizer = _get_running_optimizer(normalized_path)
         if optimizer is None:
-            log.warning(f"No running benchmark found for model '{model_name}' at path '{model_path}'")
+            log.warning(f"No running benchmark found for model '{model_name}' at path '{normalized_path}'")
+            # Check if there's progress info that might have partial results
+            progress = _get_benchmark_progress(normalized_path)
+            if progress:
+                completed = progress.get("current_config_index", 0)
+                total = progress.get("total_configs", 0)
+                return jsonify({
+                    "success": True,
+                    "message": f"No active benchmark runner, but found progress for '{model_name}' ({completed}/{total} configs)",
+                    "completed_configs": completed,
+                    "total_configs": total,
+                    "cancelled": False,
+                    "already_stopped": True
+                })
             return jsonify({"success": False, "message": f"No running benchmark found for '{model_name}'"}), 404
+        
+        # Get progress info before cancelling
+        progress = _get_benchmark_progress(normalized_path)
+        completed_before = progress.get("current_config_index", 0) if progress else 0
+        total_configs = progress.get("total_configs", 0) if progress else 0
         
         # Call the cancel method which will terminate the running process
         optimizer.cancel()
         
         log.info(f"Cancelled benchmark optimization for model '{model_name}'")
         
-        return jsonify({"success": True, "message": f"Cancelled benchmark for '{model_name}'"})
+        # Try to load partial results from cache
+        partial_results = None
+        try:
+            hardware_info = get_hardware_info()
+            cache_key = optimizer._generate_cache_key(normalized_path, hardware_info, "balanced")
+            cached = optimizer._load_from_cache(cache_key, hardware_info)
+            if cached and cached.get("cancelled"):
+                partial_results = {
+                    "benchmark_results": cached.get("benchmark_results", []),
+                    "optimal_settings": cached.get("optimal_settings", {}),
+                    "completed_configs": cached.get("completed_configs", 0),
+                    "total_configs": cached.get("total_configs", 0),
+                    "optimization_target": cached.get("optimization_target", "balanced"),
+                }
+        except Exception as e:
+            log.debug(f"Could not load partial results from cache: {e}")
+        
+        # Use progress info if cache doesn't have it
+        completed_configs = partial_results.get("completed_configs", completed_before) if partial_results else completed_before
+        total_configs = partial_results.get("total_configs", total_configs) if partial_results else total_configs
+        
+        response = {
+            "success": True,
+            "message": f"Cancelled benchmark for '{model_name}'",
+            "completed_configs": completed_configs,
+            "total_configs": total_configs,
+            "cancelled": True,
+        }
+        
+        if partial_results:
+            response["partial_results"] = partial_results
+        
+        return jsonify(response)
     except Exception as e:
         log.exception(f"Failed to cancel benchmark for '{model_name}'")
         return jsonify({"success": False, "message": f"Failed to cancel: {str(e)}"}), 500

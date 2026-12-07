@@ -55,6 +55,30 @@ function loadTilePrefs() {
 
 let tilePrefs = loadTilePrefs();
 
+// Track active benchmark for Esc key cancellation
+let activeBenchmarkCancelHandler = null;
+
+/**
+ * Set the active benchmark cancel handler for Esc key support.
+ * @param {Function|null} handler - Function to call when Esc is pressed during benchmark
+ */
+function setActiveBenchmarkCancelHandler(handler) {
+  activeBenchmarkCancelHandler = handler;
+}
+
+// Global Esc key handler for cancelling benchmarks
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && activeBenchmarkCancelHandler) {
+    // Only trigger if a benchmark is running and not in an input field
+    const activeElement = document.activeElement;
+    const isInput = activeElement && (activeElement.tagName === "INPUT" || activeElement.tagName === "TEXTAREA" || activeElement.isContentEditable);
+    if (!isInput) {
+      e.preventDefault();
+      activeBenchmarkCancelHandler();
+    }
+  }
+});
+
 /**
  * Format a number with locale formatting, then escape for HTML output.
  * Uses the global `he` from core.js for escaping.
@@ -2719,36 +2743,54 @@ content.querySelectorAll('.panel-section h3').forEach(h3 => {
     const abortController = new AbortController();
     let isCancelled = false;
 
-    // Setup cancel button
-    if (cancelBtn) {
-      cancelBtn.onclick = async () => {
-        isCancelled = true;
-        progressText.textContent = "Cancelling...";
-        cancelBtn.disabled = true;
-        cancelBtn.textContent = "Cancelling...";
-        
-        // Signal cancellation to the server
-        try {
-          const resp = await fetch("/api/benchmark-cancel", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ model: modelName }),
-          });
-          if (resp.ok) {
-            const data = await resp.json();
-            if (data.success) {
-              log("Benchmark cancelled on server");
-            } else {
-              log("Failed to cancel benchmark on server: " + data.message);
+    // Register Esc key handler for this benchmark
+    const cancelHandler = async () => {
+      // Show confirmation dialog for long-running benchmarks
+      const confirmCancel = confirm(
+        "Are you sure you want to cancel this benchmark?\n\n" +
+        "Partial results will be saved and you can resume later."
+      );
+      if (!confirmCancel) return;
+      
+      isCancelled = true;
+      progressText.textContent = "Cancelling...";
+      cancelBtn.disabled = true;
+      cancelBtn.textContent = "Cancelling...";
+      
+      // Signal cancellation to the server
+      try {
+        const resp = await fetch("/api/benchmark-cancel", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ model: modelName }),
+        });
+        if (resp.ok) {
+          const data = await resp.json();
+          if (data.success) {
+            log("Benchmark cancelled on server");
+            // Store partial results for potential resume
+            if (data.partial_results) {
+              window.lastPartialResults = data.partial_results;
+              window.lastPartialModel = modelName;
             }
           } else {
-            log("Failed to cancel benchmark: " + (await resp.text()));
+            log("Failed to cancel benchmark on server: " + data.message);
           }
-        } catch (err) {
-          log("Error cancelling benchmark: " + err);
+        } else {
+          log("Failed to cancel benchmark: " + (await resp.text()));
         }
-      };
+      } catch (err) {
+        log("Error cancelling benchmark: " + err);
+      }
+    };
+
+    // Setup cancel button
+    if (cancelBtn) {
+      cancelBtn.onclick = cancelHandler;
     }
+
+    // Register global Esc key handler
+    setActiveBenchmarkCancelHandler(cancelHandler);
 
     try {
       // Determine which endpoint to call
@@ -2856,6 +2898,33 @@ content.querySelectorAll('.panel-section h3').forEach(h3 => {
         throw new Error(result.error || "Failed to optimize settings");
       }
       
+      // Handle cancelled results with partial data
+      if (result.cancelled) {
+        const completed = result.completed_configs || 0;
+        const total = result.total_configs || 0;
+        const partialResults = result.partial_results || (result.benchmark_results ? { benchmark_results: result.benchmark_results } : null);
+        
+        if (statusEl) {
+          statusEl.textContent = `Optimization cancelled - ${completed} of ${total} configs completed`;
+          statusEl.style.color = "var(--orange)";
+        }
+        if (useEmpirical) {
+          progressText.textContent = `Cancelled (${completed}/${total} completed)`;
+          detailsEl.textContent = "Partial results saved. Click 'View Partial Results' to see what was completed.";
+        }
+        
+        // Unregister Esc key handler
+        setActiveBenchmarkCancelHandler(null);
+        
+        // Show modal with partial results and resume option
+        if (partialResults) {
+          showCancelledResultsModal(result, partialResults, completed, total, modelName, modelSafeId, useEmpirical);
+        } else {
+          alert(`Optimization cancelled after ${completed} of ${total} configurations.\nPartial results have been saved and can be resumed.`);
+        }
+        return; // Early return - don't apply settings
+      }
+      
       const settings = result.optimal_settings;
       const hardware = result.hardware_info || result.hardware;
 
@@ -2946,6 +3015,9 @@ content.querySelectorAll('.panel-section h3').forEach(h3 => {
           if (closeProgressStream) {
             closeProgressStream();
           }
+          
+          // Unregister Esc key handler
+          setActiveBenchmarkCancelHandler(null);
           
           btn.disabled = false;
           btn.textContent = useEmpirical ? "[Optimize] Optimize Settings (Empirical Benchmarks)" : "[Quick] Quick Optimize (Heuristics)";
@@ -3041,36 +3113,54 @@ content.querySelectorAll('.panel-section h3').forEach(h3 => {
     const abortController = new AbortController();
     let isCancelled = false;
 
-    // Setup cancel button
-    if (cancelBtn) {
-      cancelBtn.onclick = async () => {
-        isCancelled = true;
-        progressText.textContent = "Cancelling...";
-        cancelBtn.disabled = true;
-        cancelBtn.textContent = "Cancelling...";
-        
-        // Signal cancellation to the server
-        try {
-          const resp = await fetch("/api/benchmark-cancel", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ model: modelName }),
-          });
-          if (resp.ok) {
-            const data = await resp.json();
-            if (data.success) {
-              log("Benchmark cancelled on server");
-            } else {
-              log("Failed to cancel benchmark on server: " + data.message);
+    // Register Esc key handler for this benchmark
+    const cancelHandler = async () => {
+      // Show confirmation dialog for long-running benchmarks
+      const confirmCancel = confirm(
+        "Are you sure you want to cancel this deep sweep?\n\n" +
+        "Partial results will be saved and you can resume later."
+      );
+      if (!confirmCancel) return;
+      
+      isCancelled = true;
+      progressText.textContent = "Cancelling...";
+      cancelBtn.disabled = true;
+      cancelBtn.textContent = "Cancelling...";
+      
+      // Signal cancellation to the server
+      try {
+        const resp = await fetch("/api/benchmark-cancel", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ model: modelName }),
+        });
+        if (resp.ok) {
+          const data = await resp.json();
+          if (data.success) {
+            log("Deep sweep cancelled on server");
+            // Store partial results for potential resume
+            if (data.partial_results) {
+              window.lastPartialResults = data.partial_results;
+              window.lastPartialModel = modelName;
             }
           } else {
-            log("Failed to cancel benchmark: " + (await resp.text()));
+            log("Failed to cancel deep sweep on server: " + data.message);
           }
-        } catch (err) {
-          log("Error cancelling benchmark: " + err);
+        } else {
+          log("Failed to cancel deep sweep: " + (await resp.text()));
         }
-      };
+      } catch (err) {
+        log("Error cancelling deep sweep: " + err);
+      }
+    };
+
+    // Setup cancel button
+    if (cancelBtn) {
+      cancelBtn.onclick = cancelHandler;
     }
+
+    // Register global Esc key handler
+    setActiveBenchmarkCancelHandler(cancelHandler);
 
     try {
       // Build request body
@@ -3119,6 +3209,31 @@ content.querySelectorAll('.panel-section h3').forEach(h3 => {
 
       if (!resp.ok) {
         throw new Error(result.error || "Deep sweep failed");
+      }
+      
+      // Handle cancelled results with partial data
+      if (result.cancelled) {
+        const completed = result.completed_configs || result.completed_runs || 0;
+        const total = result.total_configs || result.total_runs || 0;
+        const partialResults = result.partial_results || (result.all_results ? { benchmark_results: result.all_results } : null);
+        
+        if (statusEl) {
+          statusEl.textContent = `Deep sweep cancelled - ${completed} of ${total} configs completed`;
+          statusEl.style.color = "var(--orange)";
+        }
+        progressText.textContent = `Cancelled (${completed}/${total} completed)`;
+        detailsEl.textContent = "Partial results saved. Click 'View Partial Results' to see what was completed.";
+        
+        // Unregister Esc key handler
+        setActiveBenchmarkCancelHandler(null);
+        
+        // Show modal with partial results and resume option
+        if (partialResults) {
+          showCancelledResultsModal(result, partialResults, completed, total, modelName, modelSafeId, true);
+        } else {
+          alert(`Deep sweep cancelled after ${completed} of ${total} configurations.\nPartial results have been saved and can be resumed.`);
+        }
+        return; // Early return - don't apply settings
       }
 
       const elapsedSec = Math.floor((Date.now() - startTime) / 1000);
@@ -3179,6 +3294,9 @@ content.querySelectorAll('.panel-section h3').forEach(h3 => {
       if (closeProgressStream) {
         closeProgressStream();
       }
+      
+      // Unregister Esc key handler
+      setActiveBenchmarkCancelHandler(null);
       
       if (btn) {
         btn.disabled = false;
@@ -6834,8 +6952,331 @@ function setupHideModelListeners() {
       }
     });
   });
-}
- 
+  }
+
+  // Modal to display cancelled benchmark results with resume option
+  function showCancelledResultsModal(originalResult, partialResults, completed, total, modelName, modelSafeId, isDeepSweep) {
+    // Remove existing modal if any
+    const existingModal = document.getElementById("cancelled-results-modal");
+    if (existingModal) {
+      existingModal.remove();
+    }
+
+    const benchmarkResults = partialResults.benchmark_results || partialResults.all_results || [];
+    const successfulResults = benchmarkResults.filter(r => r.success);
+    const failedResults = benchmarkResults.filter(r => !r.success);
+    const bestConfig = partialResults.optimal_settings || originalResult.best_config || {};
+    const optimizationTarget = partialResults.optimization_target || originalResult.optimization_target || 'balanced';
+
+    // Create the modal element
+    const modal = document.createElement("div");
+    modal.id = "cancelled-results-modal";
+    modal.style.cssText = "position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.5); display: flex; align-items: center; justify-content: center; z-index: 10000;";
+    document.body.appendChild(modal);
+
+    // Calculate statistics
+    const throughputValues = successfulResults.map(r => r.batched_throughput || r.tg_avg || 0).filter(v => v > 0).sort((a, b) => a - b);
+    const bestThroughput = throughputValues.length > 0 ? throughputValues[throughputValues.length - 1] : 0;
+    const worstThroughput = throughputValues.length > 0 ? throughputValues[0] : 0;
+    const meanThroughput = throughputValues.length > 0 ? throughputValues.reduce((a, b) => a + b, 0) / throughputValues.length : 0;
+
+    // Sort by throughput descending
+    successfulResults.sort((a, b) => (b.batched_throughput || b.tg_avg || 0) - (a.batched_throughput || a.tg_avg || 0));
+
+    // Build results HTML
+    let resultsHtml = '';
+    if (benchmarkResults.length > 0) {
+      resultsHtml = `
+        <div class="benchmark-summary" style="margin-bottom: 1rem;">
+          <div class="benchmark-summary-item">
+            <span class="benchmark-summary-label">Configs Completed</span>
+            <span class="benchmark-summary-value">${completed} / ${total}</span>
+          </div>
+          <div class="benchmark-summary-item">
+            <span class="benchmark-summary-label">Successful</span>
+            <span class="benchmark-summary-value">${successfulResults.length}</span>
+          </div>
+          <div class="benchmark-summary-item">
+            <span class="benchmark-summary-label">Failed</span>
+            <span class="benchmark-summary-value" style="color: var(--red);">${failedResults.length}</span>
+          </div>
+          <div class="benchmark-summary-item">
+            <span class="benchmark-summary-label">Best Throughput</span>
+            <span class="benchmark-summary-value best">${bestThroughput.toFixed(1)} tok/s</span>
+          </div>
+          <div class="benchmark-summary-item">
+            <span class="benchmark-summary-label">Mean Throughput</span>
+            <span class="benchmark-summary-value">${meanThroughput.toFixed(1)} tok/s</span>
+          </div>
+        </div>
+      `;
+
+      resultsHtml += `
+        <div class="benchmark-modal-toolbar" style="margin-bottom: 1rem;">
+          <button class="btn btn-primary" id="resume-benchmark-btn" title="Resume benchmark from where it left off">
+            ▶ Resume Benchmark
+          </button>
+          <button class="btn btn-secondary" id="apply-partial-btn" title="Apply best partial configuration to this model">
+            ✨ Apply Best Partial Settings
+          </button>
+          <button class="btn btn-copy" id="copy-partial-json-btn" title="Copy partial results as JSON">
+            📋 Copy JSON
+          </button>
+          <button class="btn btn-copy" id="copy-partial-csv-btn" title="Copy partial results as CSV">
+            📊 Copy CSV
+          </button>
+        </div>
+      `;
+
+      resultsHtml += `
+        <table class="benchmark-table" style="width: 100%; border-collapse: collapse; font-size: 0.75rem; margin-top: 1rem;">
+          <thead>
+            <tr style="background: var(--surface2);">
+              <th style="padding: 0.5rem; text-align: left; border-bottom: 1px solid var(--border);">Rank</th>
+              <th style="padding: 0.5rem; text-align: right; border-bottom: 1px solid var(--border);">Throughput (tok/s)</th>
+              <th style="padding: 0.5rem; text-align: right; border-bottom: 1px solid var(--border);">PP Avg</th>
+              <th style="padding: 0.5rem; text-align: right; border-bottom: 1px solid var(--border);">TG Avg</th>
+              <th style="padding: 0.5rem; text-align: right; border-bottom: 1px solid var(--border);">Latency P50 (ms)</th>
+              <th style="padding: 0.5rem; text-align: center; border-bottom: 1px solid var(--border);">Ctx Size</th>
+              <th style="padding: 0.5rem; text-align: center; border-bottom: 1px solid var(--border);">Batch</th>
+              <th style="padding: 0.5rem; text-align: center; border-bottom: 1px solid var(--border);">Threads</th>
+              <th style="padding: 0.5rem; text-align: center; border-bottom: 1px solid var(--border);">Cache</th>
+              <th style="padding: 0.5rem; text-align: center; border-bottom: 1px solid var(--border);">Status</th>
+            </tr>
+          </thead>
+          <tbody>
+      `;
+
+      benchmarkResults.forEach((r, idx) => {
+        const c = r.config || {};
+        const throughput = r.batched_throughput || r.tg_avg || 0;
+        const isBest = r.success && throughput === bestThroughput && bestThroughput > 0;
+        const rowClass = r.success ? (isBest ? 'best-row' : '') : 'failed';
+        
+        let throughputCell = 'N/A';
+        if (r.success && throughput > 0) {
+          throughputCell = throughput.toFixed(1);
+        }
+        
+        const statusCell = r.success 
+          ? '<span style="color: var(--green);">✓</span>' 
+          : `<span style="color: var(--red);">✗ ${he(r.error || 'Unknown error')}</span>`;
+
+        resultsHtml += `
+          <tr class="${rowClass}" style="${isBest ? 'background: rgba(0,200,0,0.1); font-weight: bold;' : ''}">
+            <td style="padding: 0.4rem; border-bottom: 1px solid var(--border); text-align: center;">${isBest ? "🥇 1" : idx + 1}</td>
+            <td style="padding: 0.4rem; border-bottom: 1px solid var(--border); text-align: right;">${throughputCell}</td>
+            <td style="padding: 0.4rem; border-bottom: 1px solid var(--border); text-align: right;">${r.success && r.pp_avg ? r.pp_avg.toFixed(1) : 'N/A'}</td>
+            <td style="padding: 0.4rem; border-bottom: 1px solid var(--border); text-align: right;">${r.success && r.tg_avg ? r.tg_avg.toFixed(1) : 'N/A'}</td>
+            <td style="padding: 0.4rem; border-bottom: 1px solid var(--border); text-align: right;">${r.success && r.latency_p50 ? r.latency_p50.toFixed(1) : 'N/A'}</td>
+            <td style="padding: 0.4rem; border-bottom: 1px solid var(--border); text-align: center;">${c.ctx_size || "N/A"}</td>
+            <td style="padding: 0.4rem; border-bottom: 1px solid var(--border); text-align: center;">${c.batch_size || "N/A"}</td>
+            <td style="padding: 0.4rem; border-bottom: 1px solid var(--border); text-align: center;">${c.threads || "N/A"}</td>
+            <td style="padding: 0.4rem; border-bottom: 1px solid var(--border); text-align: center;">${c.cache_type_k || "N/A"}</td>
+            <td style="padding: 0.4rem; border-bottom: 1px solid var(--border); text-align: center;">${statusCell}</td>
+          </tr>
+        `;
+      });
+
+      resultsHtml += `
+          </tbody>
+        </table>
+      `;
+    } else {
+      resultsHtml = '<p style="color: var(--muted); text-align: center; padding: 2rem;">No benchmark results available</p>';
+    }
+
+    const sweepType = isDeepSweep ? "Deep Sweep" : "Optimization";
+    
+    modal.innerHTML = `
+      <div class="benchmark-modal" style="max-width: 1100px; max-height: 90vh; overflow: auto; width: 95%;">
+        <div class="benchmark-modal-header" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; padding-bottom: 0.5rem; border-bottom: 1px solid var(--border);">
+          <h2 style="margin: 0;">${sweepType} Cancelled - Partial Results: ${modelName}</h2>
+          <button class="benchmark-modal-close" id="close-cancelled-modal" aria-label="Close" style="background: none; border: none; color: var(--text2); font-size: 1.5rem; cursor: pointer; line-height: 1; padding: 0;">&times;</button>
+        </div>
+        <div style="margin-bottom: 1rem; padding: 0.75rem; background: var(--orange)20; border: 1px solid var(--orange); border-radius: 4px; font-size: 0.85rem; color: var(--orange);">
+          <strong>⚠ Benchmark was cancelled</strong> - ${completed} of ${total} configurations completed.
+          Partial results have been saved to cache and can be resumed.
+        </div>
+        <div style="margin-bottom: 1rem; padding: 0.75rem; background: var(--surface2); border-radius: 4px; font-size: 0.85rem;">
+          <strong>Target:</strong> ${optimizationTarget} |
+          <strong>Best configuration so far:</strong>
+          <pre style="margin: 0.5rem 0; font-size: 0.75rem; max-height: 150px; overflow: auto;">${JSON.stringify(bestConfig, null, 2)}</pre>
+        </div>
+        <div>
+          <strong>Completed Results (${benchmarkResults.length} configurations):</strong>
+          ${resultsHtml}
+        </div>
+      </div>
+    `;
+
+    // Initialize modal functionality
+    const closeModal = () => {
+      modal.remove();
+    };
+
+    modal.querySelector("#close-cancelled-modal").onclick = closeModal;
+    modal.onclick = (e) => { if (e.target === modal) closeModal(); };
+    
+    // ESC key to close
+    const escHandler = (e) => { if (e.key === "Escape") { closeModal(); document.removeEventListener("keydown", escHandler); }};
+    document.addEventListener("keydown", escHandler);
+
+    // Resume button handler
+    const resumeBtn = modal.querySelector("#resume-benchmark-btn");
+    if (resumeBtn) {
+      resumeBtn.onclick = async () => {
+        closeModal();
+        // Trigger resume by calling the appropriate function again
+        if (isDeepSweep) {
+          // For deep sweep, we need to call runDeepSweep again
+          // The backend will automatically resume from cache
+          const content = document.getElementById("panel-content");
+          if (content) {
+            await runDeepSweep(modelName, modelSafeId, content);
+          }
+        } else {
+          // For regular optimization
+          const content = document.getElementById("panel-content");
+          if (content) {
+            await runOptimization(modelName, modelSafeId, content, true);
+          }
+        }
+      };
+    }
+
+    // Apply partial settings button
+    const applyBtn = modal.querySelector("#apply-partial-btn");
+    if (applyBtn) {
+      applyBtn.onclick = () => {
+        applyBestSettingsFromPartial(modal, bestConfig, modelName, modelSafeId);
+        closeModal();
+      };
+    }
+
+    // Copy JSON button
+    const copyJsonBtn = modal.querySelector("#copy-partial-json-btn");
+    if (copyJsonBtn) {
+      copyJsonBtn.onclick = () => {
+        const exportData = {
+          model: modelName,
+          cancelled: true,
+          completed_configs: completed,
+          total_configs: total,
+          optimization_target: optimizationTarget,
+          best_config: bestConfig,
+          benchmark_results: benchmarkResults,
+          exported_at: new Date().toISOString()
+        };
+        
+        navigator.clipboard.writeText(JSON.stringify(exportData, null, 2))
+          .then(() => {
+            copyJsonBtn.textContent = "✓ Copied!";
+            copyJsonBtn.style.background = "var(--green)";
+            setTimeout(() => {
+              copyJsonBtn.textContent = "📋 Copy JSON";
+              copyJsonBtn.style.background = "";
+            }, 2000);
+          })
+          .catch(err => {
+            copyJsonBtn.textContent = "✗ Failed";
+            copyJsonBtn.style.background = "var(--red)";
+            console.error("Failed to copy JSON:", err);
+            setTimeout(() => {
+              copyJsonBtn.textContent = "📋 Copy JSON";
+              copyJsonBtn.style.background = "";
+            }, 2000);
+          });
+      };
+    }
+
+    // Copy CSV button
+    const copyCsvBtn = modal.querySelector("#copy-partial-csv-btn");
+    if (copyCsvBtn) {
+      copyCsvBtn.onclick = () => {
+        const headers = ['Model', 'Config', 'Throughput (tok/s)', 'PP Avg', 'TG Avg', 'Latency P50 (ms)', 'Ctx Size', 'Batch', 'Threads', 'Cache', 'Status', 'Error'];
+        const rows = benchmarkResults.map(r => {
+          const c = r.config || {};
+          const throughput = r.batched_throughput || r.tg_avg || 0;
+          const status = r.success ? 'Success' : 'Failed';
+          const error = r.error || '';
+          
+          return [modelName, JSON.stringify(c), throughput.toFixed(1), 
+            r.pp_avg ? r.pp_avg.toFixed(1) : 'N/A', 
+            r.tg_avg ? r.tg_avg.toFixed(1) : 'N/A',
+            r.latency_p50 ? r.latency_p50.toFixed(1) : 'N/A',
+            c.ctx_size || 'N/A', c.batch_size || 'N/A', c.threads || 'N/A', c.cache_type_k || 'N/A', status, error]
+            .map(v => `"${String(v).replace(/"/g, '""')}"`)
+            .join(',');
+        });
+        
+        const csv = [headers.join(','), ...rows].join('\n');
+        
+        navigator.clipboard.writeText(csv)
+          .then(() => {
+            copyCsvBtn.textContent = "✓ Copied!";
+            copyCsvBtn.style.background = "var(--green)";
+            setTimeout(() => {
+              copyCsvBtn.textContent = "📊 Copy CSV";
+              copyCsvBtn.style.background = "";
+            }, 2000);
+          })
+          .catch(err => {
+            copyCsvBtn.textContent = "✗ Failed";
+            copyCsvBtn.style.background = "var(--red)";
+            console.error("Failed to copy CSV:", err);
+            setTimeout(() => {
+              copyCsvBtn.textContent = "📊 Copy CSV";
+              copyCsvBtn.style.background = "";
+            }, 2000);
+          });
+      };
+    }
+  }
+
+  // Apply best settings from partial results
+  function applyBestSettingsFromPartial(modal, bestConfig, modelName, modelSafeId) {
+    const panel = document.getElementById("properties-panel");
+    if (!panel) return;
+    
+    const content = panel.querySelector("#panel-content");
+    if (!content) return;
+    
+    // Map config keys to form field names
+    const fieldMap = {
+      "n_gpu_layers": "gpu_layers",
+      "threads_batch": "threads_batch",
+      "flash_attn": "flash_attn",
+      "cache_type_k": "cache_type_k",
+      "cache_type_v": "cache_type_v",
+      "numa": "numa",
+      "numa_value": "numa_value",
+      "cpu_affinity": "cpu_affinity",
+      "cpu_strict": "cpu_strict",
+      "batch_size": "batch_size",
+      "ubatch_size": "ubatch_size",
+      "threads": "threads",
+      "ctx_size": "ctx_size",
+      "parallel": "parallel",
+    };
+    
+    Object.entries(bestConfig).forEach(([key, value]) => {
+      const fieldName = fieldMap[key] || key;
+      const input = content.querySelector(`.meta-input[data-field="${fieldName}"]`);
+      if (input) {
+        if (input.type === "checkbox") {
+          input.checked = Boolean(value);
+        } else if (input.tagName === "SELECT") {
+          input.value = String(value);
+        } else {
+          input.value = value;
+        }
+      }
+    });
+    
+    logHtml(`<b>Applied best partial settings from cancelled benchmark</b>`, 'green');
+  }
+
 window.showProxyMetrics = showProxyMetrics;
 window.toggleProxy = toggleProxy;
 window.renderPanelProperties = renderPanelProperties;
