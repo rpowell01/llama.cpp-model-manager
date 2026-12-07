@@ -1366,3 +1366,94 @@ def api_benchmark_cancel():
     except Exception as e:
         log.exception(f"Failed to cancel benchmark for '{model_name}'")
         return jsonify({"success": False, "message": f"Failed to cancel: {str(e)}"}), 500
+
+
+# Progress tracking endpoint
+@system_bp.route("/api/benchmark-progress/<model_name>", methods=["GET"])
+def api_benchmark_progress(model_name):
+    """
+    Get real-time benchmark progress for a model.
+    
+    Path parameter:
+        model_name: Name of the model being benchmarked
+    
+    Response:
+        {
+            "phase": "initializing|warmup|benchmarking|batched_bench|deep_sweep|complete|cancelled",
+            "current_config_index": int,
+            "total_configs": int,
+            "current_config": {...},
+            "current_result": {...},
+            "best_result": {...},
+            "start_time": float,
+            "elapsed_sec": float,
+            "progress_pct": float,
+            "eta_sec": float,
+        }
+    """
+    from webapp.optimizer import _get_benchmark_progress
+    from webapp.config import resolve_model_path
+    
+    try:
+        # Validate model name
+        model_name = str(model_name).strip()
+        if not model_name:
+            return jsonify({"error": "Missing model name"}), 400
+        
+        # Get models to find model path
+        models = get_models()
+        model_info = models.get(model_name)
+        
+        if not model_info:
+            return jsonify({"error": f"Unknown model '{model_name}'"}), 404
+        
+        # Get model path
+        model_path_str = model_info.get("model_path", "")
+        if not model_path_str:
+            return jsonify({"error": f"Model '{model_name}' has no associated file path"}), 400
+        
+        # Resolve model path
+        model_path = resolve_model_path(model_path_str)
+        if not model_path.exists():
+            return jsonify({"error": f"Model file not found: {model_path}"}), 404
+        
+        # Get progress from global registry
+        progress = _get_benchmark_progress(str(model_path))
+        
+        if progress is None:
+            return jsonify({
+                "phase": "idle",
+                "current_config_index": 0,
+                "total_configs": 0,
+                "current_config": {},
+                "current_result": None,
+                "best_result": None,
+                "start_time": 0,
+                "elapsed_sec": 0,
+                "progress_pct": 0,
+                "eta_sec": 0,
+            })
+        
+        # Calculate progress percentage
+        total = progress.get("total_configs", 0)
+        current = progress.get("current_config_index", 0)
+        progress_pct = (current / total * 100) if total > 0 else 0
+        
+        # Calculate ETA based on current rate
+        elapsed = progress.get("elapsed_sec", 0)
+        if current > 0 and elapsed > 0 and total > current:
+            rate = current / elapsed  # configs per second
+            remaining = total - current
+            eta_sec = remaining / rate if rate > 0 else 0
+        else:
+            eta_sec = 0
+        
+        return jsonify({
+            **progress,
+            "progress_pct": round(progress_pct, 1),
+            "eta_sec": round(eta_sec, 1),
+        })
+        
+    except Exception as e:
+        log.exception(f"Failed to get benchmark progress for '{model_name}'")
+        return jsonify({"error": f"Failed to get progress: {str(e)}"}), 500

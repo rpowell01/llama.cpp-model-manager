@@ -1753,12 +1753,17 @@ html += genParamsHtml;
         <div style="display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap;">
           <div id="optimize-spinner-${modelSafeId}" style="width: 18px; height: 18px; border: 2px solid var(--surface2); border-top-color: var(--blue); border-radius: 50%; animation: spin 1s linear infinite;"></div>
           <span id="optimize-progress-text-${modelSafeId}" style="font-size: 0.85rem; color: var(--text);">Starting benchmark...</span>
+          <span id="optimize-progress-pct-${modelSafeId}" style="font-size: 0.85rem; color: var(--blue); font-weight: 600; min-width: 45px;">0%</span>
+          <span id="optimize-eta-${modelSafeId}" style="font-size: 0.75rem; color: var(--muted);"></span>
           <button type="button" id="optimize-cancel-${modelSafeId}" class="btn-secondary" style="padding: 0.25rem 0.75rem; font-size: 0.8rem;">Cancel</button>
         </div>
-        <div id="optimize-progress-bar-container-${modelSafeId}" style="margin-top: 0.5rem; background: var(--surface); border-radius: 4px; height: 6px; overflow: hidden; display: none;">
+        <div id="optimize-progress-bar-container-${modelSafeId}" style="margin-top: 0.5rem; background: var(--surface); border-radius: 4px; height: 8px; overflow: hidden; display: block;">
           <div id="optimize-progress-bar-${modelSafeId}" style="background: var(--blue); height: 100%; width: 0%; transition: width 0.3s;"></div>
         </div>
-        <div id="optimize-details-${modelSafeId}" style="margin-top: 0.35rem; font-size: 0.75rem; color: var(--muted); display: none;"></div>
+        <div id="optimize-phase-badges-${modelSafeId}" style="margin-top: 0.35rem; display: flex; gap: 0.5rem; flex-wrap: wrap; font-size: 0.7rem;"></div>
+        <div id="optimize-current-config-${modelSafeId}" style="margin-top: 0.35rem; font-size: 0.7rem; color: var(--text2); font-family: monospace; display: none;"></div>
+        <div id="optimize-throughput-${modelSafeId}" style="margin-top: 0.35rem; font-size: 0.7rem; color: var(--green); font-weight: 500; display: none;"></div>
+        <div id="optimize-details-${modelSafeId}" style="margin-top: 0.35rem; font-size: 0.75rem; color: var(--muted); display: block;"></div>
       </div>
     </div>
   </div>`;
@@ -2507,8 +2512,13 @@ content.querySelectorAll('.panel-section h3').forEach(h3 => {
     const statusEl = document.getElementById(`optimize-status-${modelSafeId}`);
     const progressContainer = document.getElementById(`optimize-progress-${modelSafeId}`);
     const progressText = document.getElementById(`optimize-progress-text-${modelSafeId}`);
+    const progressPctEl = document.getElementById(`optimize-progress-pct-${modelSafeId}`);
+    const etaEl = document.getElementById(`optimize-eta-${modelSafeId}`);
     const progressBarContainer = document.getElementById(`optimize-progress-bar-container-${modelSafeId}`);
     const progressBar = document.getElementById(`optimize-progress-bar-${modelSafeId}`);
+    const phaseBadgesEl = document.getElementById(`optimize-phase-badges-${modelSafeId}`);
+    const currentConfigEl = document.getElementById(`optimize-current-config-${modelSafeId}`);
+    const throughputEl = document.getElementById(`optimize-throughput-${modelSafeId}`);
     const detailsEl = document.getElementById(`optimize-details-${modelSafeId}`);
     const cancelBtn = document.getElementById(`optimize-cancel-${modelSafeId}`);
     const maxDurationInput = document.getElementById(`max-duration-${modelSafeId}`);
@@ -2529,9 +2539,17 @@ content.querySelectorAll('.panel-section h3').forEach(h3 => {
       progressContainer.style.display = "block";
       progressBarContainer.style.display = "block";
       detailsEl.style.display = "block";
+      if (phaseBadgesEl) phaseBadgesEl.style.display = "flex";
+      if (currentConfigEl) currentConfigEl.style.display = "block";
+      if (throughputEl) throughputEl.style.display = "block";
       progressText.textContent = "Initializing benchmark...";
+      if (progressPctEl) progressPctEl.textContent = "0%";
+      if (etaEl) etaEl.textContent = "";
       progressBar.style.width = "0%";
       detailsEl.textContent = "";
+      if (phaseBadgesEl) phaseBadgesEl.innerHTML = "";
+      if (currentConfigEl) currentConfigEl.textContent = "";
+      if (throughputEl) throughputEl.textContent = "";
     }
 
     // Create abort controller for cancellation
@@ -2639,48 +2657,128 @@ content.querySelectorAll('.panel-section h3').forEach(h3 => {
         signal: abortController.signal,
       });
 
-      // For empirical mode, simulate progress updates since we can't get real-time progress from the server
+      // Poll real progress from server for empirical mode
       let progressInterval = null;
-      let progressStartTime = Date.now();
-      let estimatedTotal = requestBody.max_duration_sec || 60;
+      let lastProgressPhase = "";
       
-      // Check if running single config test (checkbox checked)
-      const isSingleConfigTest = useEmpirical && requestBody.test_current_config === true;
+      // Phase badge icons and labels
+      const phaseIcons = {
+        "initializing": "⏳",
+        "warmup": "🔥",
+        "benchmarking": "⚡",
+        "batched_bench": "📊",
+        "deep_sweep": "🔬",
+        "complete": "✅",
+        "cancelled": "❌",
+        "idle": "⏸️",
+      };
+      const phaseLabels = {
+        "initializing": "Initializing",
+        "warmup": "Warmup",
+        "benchmarking": "Benchmarking",
+        "batched_bench": "Batched Bench",
+        "deep_sweep": "Deep Sweep",
+        "complete": "Complete",
+        "cancelled": "Cancelled",
+        "idle": "Idle",
+      };
       
-      if (useEmpirical) {
-        progressInterval = setInterval(() => {
-          if (isCancelled) return;
+      function formatConfig(config) {
+        if (!config || Object.keys(config).length === 0) return "";
+        const parts = [];
+        if (config.n_gpu_layers !== undefined) parts.push(`ngl=${config.n_gpu_layers}`);
+        if (config.gpu_layers !== undefined) parts.push(`ngl=${config.gpu_layers}`);
+        if (config.batch_size !== undefined) parts.push(`batch=${config.batch_size}`);
+        if (config.threads !== undefined) parts.push(`threads=${config.threads}`);
+        if (config.cache_type_k !== undefined) parts.push(`cache=${config.cache_type_k}`);
+        if (config.ctx_size !== undefined) parts.push(`ctx=${config.ctx_size}`);
+        return parts.join(", ");
+      }
+      
+      function updatePhaseBadges(phase) {
+        if (!phaseBadgesEl) return;
+        const icon = phaseIcons[phase] || "⏳";
+        const label = phaseLabels[phase] || phase;
+        phaseBadgesEl.innerHTML = `<span style="display: inline-flex; align-items: center; gap: 0.25rem; padding: 0.15rem 0.5rem; border-radius: 3px; background: var(--surface2); border: 1px solid var(--surface3); font-size: 0.65rem; font-weight: 600;">${icon} ${label}</span>`;
+      }
+      
+      async function pollProgress() {
+        if (isCancelled) return;
+        
+        try {
+          const resp = await fetch(`/api/benchmark-progress/${encodeURIComponent(modelName)}`);
+          if (!resp.ok) return;
           
-          const elapsed = (Date.now() - progressStartTime) / 1000;
-          const progressPct = Math.min(95, (elapsed / estimatedTotal) * 100);
-          progressBar.style.width = `${progressPct}%`;
+          const progress = await resp.json();
           
-          if (isSingleConfigTest) {
-            // Single config test - show single benchmark progress
-            progressText.textContent = `Running single benchmark... (${Math.floor(elapsed)}s / ~${estimatedTotal}s)`;
-            
-            if (progressPct < 10) {
-              detailsEl.textContent = "Initializing benchmark...";
-            } else if (progressPct < 40) {
-              detailsEl.textContent = "Running warmup...";
-            } else if (progressPct < 85) {
-              detailsEl.textContent = "Running timed iterations...";
+          // Update progress bar
+          const pct = progress.progress_pct || 0;
+          progressBar.style.width = `${Math.min(100, Math.max(0, pct))}%`;
+          if (progressPctEl) progressPctEl.textContent = `${Math.round(pct)}%`;
+          
+          // Update ETA
+          if (etaEl && progress.eta_sec > 0) {
+            const eta = progress.eta_sec;
+            if (eta < 60) {
+              etaEl.textContent = `ETA: ${Math.round(eta)}s`;
             } else {
-              detailsEl.textContent = "Finalizing results...";
+              etaEl.textContent = `ETA: ${Math.round(eta / 60)}m ${Math.round(eta % 60)}s`;
             }
-          } else {
-            // Full optimization sweep - generic progress (configs vary by hardware)
-            const configNum = Math.min(12, Math.max(1, Math.floor(progressPct / 8) + 1));
-            
-            progressText.textContent = `Running benchmarks... (${Math.floor(elapsed)}s / ~${estimatedTotal}s)`;
-            detailsEl.textContent = `Testing configuration ${configNum} of ~12...`;
-            
-            if (elapsed > estimatedTotal) {
-              progressText.textContent = `Benchmark running longer than estimated (${Math.floor(elapsed)}s)...`;
-              detailsEl.textContent = "Finalizing results...";
+          } else if (etaEl) {
+            etaEl.textContent = "";
+          }
+          
+          // Update phase badge
+          if (progress.phase && progress.phase !== lastProgressPhase) {
+            lastProgressPhase = progress.phase;
+            updatePhaseBadges(progress.phase);
+          }
+          
+          // Update progress text
+          if (progressText) {
+            const current = progress.current_config_index || 0;
+            const total = progress.total_configs || 0;
+            if (total > 0) {
+              progressText.textContent = `${phaseLabels[progress.phase] || progress.phase}: ${current}/${total} configs`;
+            } else {
+              progressText.textContent = phaseLabels[progress.phase] || progress.phase;
             }
           }
-        }, 2000);
+          
+          // Update current config
+          if (currentConfigEl && progress.current_config && Object.keys(progress.current_config).length > 0) {
+            currentConfigEl.textContent = `Config: ${formatConfig(progress.current_config)}`;
+          }
+          
+          // Update throughput (best so far)
+          if (throughputEl && progress.best_result) {
+            const best = progress.best_result;
+            const tg = best.tg_avg || best.batched_throughput || 0;
+            const pp = best.pp_avg || 0;
+            const current = progress.current_result ? (progress.current_result.tg_avg || progress.current_result.batched_throughput || 0) : 0;
+            if (tg > 0 || current > 0) {
+              let throughputHtml = "";
+              if (tg > 0) throughputHtml += `Best: ${tg.toFixed(1)} tok/s`;
+              if (pp > 0 && tg > 0) throughputHtml += ` | PP: ${pp.toFixed(1)} tok/s`;
+              if (current > 0) throughputHtml += ` | Current: ${current.toFixed(1)} tok/s`;
+              throughputEl.innerHTML = throughputHtml;
+            }
+          }
+          
+          // Update details with elapsed time
+          if (detailsEl && progress.elapsed_sec > 0) {
+            detailsEl.textContent = `Elapsed: ${Math.round(progress.elapsed_sec)}s`;
+          }
+          
+        } catch (err) {
+          // Ignore polling errors
+        }
+      }
+      
+      if (useEmpirical) {
+        // Start polling immediately
+        await pollProgress();
+        progressInterval = setInterval(pollProgress, 1500);
       }
 
       const resp = await fetchPromise;
@@ -2689,19 +2787,15 @@ content.querySelectorAll('.panel-section h3').forEach(h3 => {
         clearInterval(progressInterval);
       }
       
+      // Final progress poll to get complete state
+      await pollProgress();
+      
       const result = await resp.json();
       
       if (!resp.ok) {
         throw new Error(result.error || "Failed to optimize settings");
       }
-
-      // Update progress to 100% for empirical mode
-      if (useEmpirical) {
-        progressBar.style.width = "100%";
-        progressText.textContent = "Benchmark complete!";
-        detailsEl.textContent = "";
-      }
-
+      
       const settings = result.optimal_settings;
       const hardware = result.hardware_info || result.hardware;
 
@@ -2839,8 +2933,13 @@ content.querySelectorAll('.panel-section h3').forEach(h3 => {
     const statusEl = document.getElementById(`optimize-status-${modelSafeId}`);
     const progressContainer = document.getElementById(`optimize-progress-${modelSafeId}`);
     const progressText = document.getElementById(`optimize-progress-text-${modelSafeId}`);
+    const progressPctEl = document.getElementById(`optimize-progress-pct-${modelSafeId}`);
+    const etaEl = document.getElementById(`optimize-eta-${modelSafeId}`);
     const progressBarContainer = document.getElementById(`optimize-progress-bar-container-${modelSafeId}`);
     const progressBar = document.getElementById(`optimize-progress-bar-${modelSafeId}`);
+    const phaseBadgesEl = document.getElementById(`optimize-phase-badges-${modelSafeId}`);
+    const currentConfigEl = document.getElementById(`optimize-current-config-${modelSafeId}`);
+    const throughputEl = document.getElementById(`optimize-throughput-${modelSafeId}`);
     const detailsEl = document.getElementById(`optimize-details-${modelSafeId}`);
     const cancelBtn = document.getElementById(`optimize-cancel-${modelSafeId}`);
     const maxDurationInput = document.getElementById(`max-duration-${modelSafeId}`);
@@ -2860,9 +2959,17 @@ content.querySelectorAll('.panel-section h3').forEach(h3 => {
     progressContainer.style.display = "block";
     progressBarContainer.style.display = "block";
     detailsEl.style.display = "block";
+    if (phaseBadgesEl) phaseBadgesEl.style.display = "flex";
+    if (currentConfigEl) currentConfigEl.style.display = "block";
+    if (throughputEl) throughputEl.style.display = "block";
     progressText.textContent = "Initializing deep sweep...";
+    if (progressPctEl) progressPctEl.textContent = "0%";
+    if (etaEl) etaEl.textContent = "";
     progressBar.style.width = "0%";
     detailsEl.textContent = "";
+    if (phaseBadgesEl) phaseBadgesEl.innerHTML = "";
+    if (currentConfigEl) currentConfigEl.textContent = "";
+    if (throughputEl) throughputEl.textContent = "";
 
     // Create abort controller for cancellation
     const abortController = new AbortController();
@@ -2901,7 +3008,122 @@ content.querySelectorAll('.panel-section h3').forEach(h3 => {
 
     let progressInterval = null;
     const startTime = Date.now();
-
+    let lastProgressPhase = "";
+    
+    // Phase badge icons and labels (reuse from runOptimization)
+    const phaseIcons = {
+      "initializing": "⏳",
+      "warmup": "🔥",
+      "benchmarking": "⚡",
+      "batched_bench": "📊",
+      "deep_sweep": "🔬",
+      "complete": "✅",
+      "cancelled": "❌",
+      "idle": "⏸️",
+    };
+    const phaseLabels = {
+      "initializing": "Initializing",
+      "warmup": "Warmup",
+      "benchmarking": "Benchmarking",
+      "batched_bench": "Batched Bench",
+      "deep_sweep": "Deep Sweep",
+      "complete": "Complete",
+      "cancelled": "Cancelled",
+      "idle": "Idle",
+    };
+    
+    function formatConfig(config) {
+      if (!config || Object.keys(config).length === 0) return "";
+      const parts = [];
+      if (config.n_gpu_layers !== undefined) parts.push(`ngl=${config.n_gpu_layers}`);
+      if (config.gpu_layers !== undefined) parts.push(`ngl=${config.gpu_layers}`);
+      if (config.batch_size !== undefined) parts.push(`batch=${config.batch_size}`);
+      if (config.threads !== undefined) parts.push(`threads=${config.threads}`);
+      if (config.cache_type_k !== undefined) parts.push(`cache=${config.cache_type_k}`);
+      if (config.ctx_size !== undefined) parts.push(`ctx=${config.ctx_size}`);
+      return parts.join(", ");
+    }
+    
+    function updatePhaseBadges(phase) {
+      if (!phaseBadgesEl) return;
+      const icon = phaseIcons[phase] || "⏳";
+      const label = phaseLabels[phase] || phase;
+      phaseBadgesEl.innerHTML = `<span style="display: inline-flex; align-items: center; gap: 0.25rem; padding: 0.15rem 0.5rem; border-radius: 3px; background: var(--surface2); border: 1px solid var(--surface3); font-size: 0.65rem; font-weight: 600;">${icon} ${label}</span>`;
+    }
+    
+    async function pollProgress() {
+      if (isCancelled) return;
+      
+      try {
+        const resp = await fetch(`/api/benchmark-progress/${encodeURIComponent(modelName)}`);
+        if (!resp.ok) return;
+        
+        const progress = await resp.json();
+        
+        // Update progress bar
+        const pct = progress.progress_pct || 0;
+        progressBar.style.width = `${Math.min(100, Math.max(0, pct))}%`;
+        if (progressPctEl) progressPctEl.textContent = `${Math.round(pct)}%`;
+        
+        // Update ETA
+        if (etaEl && progress.eta_sec > 0) {
+          const eta = progress.eta_sec;
+          if (eta < 60) {
+            etaEl.textContent = `ETA: ${Math.round(eta)}s`;
+          } else {
+            etaEl.textContent = `ETA: ${Math.round(eta / 60)}m ${Math.round(eta % 60)}s`;
+          }
+        } else if (etaEl) {
+          etaEl.textContent = "";
+        }
+        
+        // Update phase badge
+        if (progress.phase && progress.phase !== lastProgressPhase) {
+          lastProgressPhase = progress.phase;
+          updatePhaseBadges(progress.phase);
+        }
+        
+        // Update progress text
+        if (progressText) {
+          const current = progress.current_config_index || 0;
+          const total = progress.total_configs || 0;
+          if (total > 0) {
+            progressText.textContent = `${phaseLabels[progress.phase] || progress.phase}: ${current}/${total} configs`;
+          } else {
+            progressText.textContent = phaseLabels[progress.phase] || progress.phase;
+          }
+        }
+        
+        // Update current config
+        if (currentConfigEl && progress.current_config && Object.keys(progress.current_config).length > 0) {
+          currentConfigEl.textContent = `Config: ${formatConfig(progress.current_config)}`;
+        }
+        
+        // Update throughput (best so far)
+        if (throughputEl && progress.best_result) {
+          const best = progress.best_result;
+          const tg = best.tg_avg || best.batched_throughput || 0;
+          const pp = best.pp_avg || 0;
+          const current = progress.current_result ? (progress.current_result.tg_avg || progress.current_result.batched_throughput || 0) : 0;
+          if (tg > 0 || current > 0) {
+            let throughputHtml = "";
+            if (tg > 0) throughputHtml += `Best: ${tg.toFixed(1)} tok/s`;
+            if (pp > 0 && tg > 0) throughputHtml += ` | PP: ${pp.toFixed(1)} tok/s`;
+            if (current > 0) throughputHtml += ` | Current: ${current.toFixed(1)} tok/s`;
+            throughputEl.innerHTML = throughputHtml;
+          }
+        }
+        
+        // Update details with elapsed time
+        if (detailsEl && progress.elapsed_sec > 0) {
+          detailsEl.textContent = `Elapsed: ${Math.round(progress.elapsed_sec)}s`;
+        }
+        
+      } catch (err) {
+        // Ignore polling errors
+      }
+    }
+    
     try {
       // Build request body
       const requestBody = {
@@ -2917,25 +3139,17 @@ content.querySelectorAll('.panel-section h3').forEach(h3 => {
         signal: abortController.signal,
       });
 
-      // Progress polling for deep sweep
-      let progressIntervalMs = 2000;
-      let lastCompleted = 0;
-
-      progressInterval = setInterval(() => {
-        if (isCancelled) return;
-        const elapsed = Math.floor((Date.now() - startTime) / 1000);
-        progressText.textContent = `Running deep sweep... (${elapsed}s elapsed)`;
-        detailsEl.textContent = "Each run tests 27 combinations (npp × ntg × npl) via llama-batched-bench native sweep";
-        // Estimate progress - deep sweep takes ~2-5 min per run
-        // We can't know exact progress without server-side reporting
-      }, progressIntervalMs);
-
-      const response = await fetchPromise;
+      // Start real progress polling for deep sweep
+      await pollProgress();
+      progressInterval = setInterval(pollProgress, 1500);
 
       if (progressInterval) {
         clearInterval(progressInterval);
       }
-
+      
+      // Final progress poll
+      await pollProgress();
+      
       const result = await response.json();
 
       if (!response.ok) {
@@ -2944,6 +3158,7 @@ content.querySelectorAll('.panel-section h3').forEach(h3 => {
 
       const elapsedSec = Math.floor((Date.now() - startTime) / 1000);
       progressBar.style.width = "100%";
+      if (progressPctEl) progressPctEl.textContent = "100%";
       progressText.textContent = "Deep sweep complete!";
       detailsEl.textContent = `Completed ${result.completed_runs}/${result.total_runs} runs in ${elapsedSec}s`;
 

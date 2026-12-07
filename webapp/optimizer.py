@@ -58,6 +58,39 @@ def _unregister_optimizer(model_path: str) -> None:
     log.debug(f"Unregistered optimizer for model: {normalized_path}")
 
 
+# Global registry of benchmark progress, keyed by model path
+# This allows the progress endpoint to report real-time progress
+_benchmark_progress: Dict[str, Dict[str, Any]] = {}
+_benchmark_progress_lock = threading.Lock()
+
+
+def _get_benchmark_progress(model_path: str) -> Optional[Dict[str, Any]]:
+    """Get the current benchmark progress for a model path, if any."""
+    global _benchmark_progress
+    normalized_path = str(Path(model_path).resolve())
+    with _benchmark_progress_lock:
+        return _benchmark_progress.get(normalized_path)
+
+
+def _set_benchmark_progress(model_path: str, progress: Dict[str, Any]) -> None:
+    """Set the benchmark progress for a model path."""
+    global _benchmark_progress
+    normalized_path = str(Path(model_path).resolve())
+    with _benchmark_progress_lock:
+        _benchmark_progress[normalized_path] = progress
+    log.debug(f"Updated benchmark progress for model: {normalized_path}")
+
+
+def _clear_benchmark_progress(model_path: str) -> None:
+    """Clear the benchmark progress for a model path."""
+    global _benchmark_progress
+    normalized_path = str(Path(model_path).resolve())
+    with _benchmark_progress_lock:
+        if normalized_path in _benchmark_progress:
+            del _benchmark_progress[normalized_path]
+    log.debug(f"Cleared benchmark progress for model: {normalized_path}")
+
+
 class BenchmarkOptimizer:
     """
     Optimization engine that runs benchmark sweeps and selects optimal settings.
@@ -635,7 +668,8 @@ class BenchmarkOptimizer:
         model_path: str, 
         config_list: List[Dict[str, Any]], 
         max_duration_sec: int = 100,
-        optimization_target: str = 'balanced'
+        optimization_target: str = 'balanced',
+        progress_callback: Optional[Callable[[int, int, Dict[str, Any], Optional[Dict[str, Any]]], None]] = None
     ) -> List[Dict[str, Any]]:
         """
         Run benchmark sweep across multiple configurations.
@@ -644,6 +678,7 @@ class BenchmarkOptimizer:
             model_path: Path to model file
             config_list: List of configuration dictionaries to test
             max_duration_sec: Maximum time to spend on benchmarking
+            progress_callback: Optional callback(current_idx, total_configs, current_config, current_result)
             
         Returns:
             List of benchmark result dictionaries
@@ -660,147 +695,226 @@ class BenchmarkOptimizer:
         log.info(f"Starting benchmark sweep with {len(config_list)} configurations "
                 f"(max {max_duration_sec}s)")
         
+        # Initialize progress tracking
+        _set_benchmark_progress(model_path, {
+            "phase": "benchmarking",
+            "current_config_index": 0,
+            "total_configs": len(config_list),
+            "current_config": {},
+            "current_result": None,
+            "best_result": None,
+            "start_time": start_time,
+            "elapsed_sec": 0,
+        })
+        
         def cancel_callback():
             """Callback to signal cancellation to the runner."""
             self._cancel_requested = True
         
-        for i, config in enumerate(config_list):
-            # Check for cancellation before starting
-            if self._cancel_requested:
-                log.info(f"Benchmark sweep cancelled before configuration {i+1}")
-                break
-            
-            # Check if we've exceeded time limit (only when max_duration_sec > 0)
-            elapsed = time.time() - start_time
-            if max_duration_sec > 0 and elapsed >= max_duration_sec:
-                log.info(f"Time limit reached after {len(results)} configurations "
-                        f"(elapsed: {elapsed:.1f}s)")
-                break
-            
-            # Handle timeout: 0 = no timeout (None), otherwise use max_duration_sec or 600s default
-            if max_duration_sec == 0:
-                timeout_sec = None  # No timeout for individual benchmarks
-            else:
-                timeout_sec = max_duration_sec if max_duration_sec > 0 else 600
-            
-            log.info(f"Testing configuration {i+1}/{len(config_list)}: "
-                    f"ngl={config.get('n_gpu_layers')}, "
-                    f"batch={config.get('batch_size')}, "
-                    f"threads={config.get('threads')}, "
-                    f"timeout={timeout_sec}s")
-            
-            # Create benchmark config
-            bench_config = BenchmarkConfig(
-                model_path=model_path,
-                n_gpu_layers=config.get("n_gpu_layers", 99),
-                batch_size=config.get("batch_size", 4096),
-                ubatch_size=config.get("ubatch_size", 1024),
-                threads=config.get("threads", 16),
-                threads_batch=config.get("threads_batch", 16),
-                cache_type_k=config.get("cache_type_k", "q4_0"),
-                cache_type_v=config.get("cache_type_v", "q4_0"),
-                flash_attn=config.get("flash_attn", "auto"),
-                ctx_size=config.get("ctx_size", 128000),
-                n_prompt=config.get("n_prompt", 512),
-                n_gen=config.get("n_gen", 128),
-                repetitions=2,  # Fewer repetitions for sweep speed
-                timeout_sec=timeout_sec,
-            )
-            
-            # Run llama-bench (single sequence) for sweep with cancellation support
-            runner = BenchmarkRunner(cancel_callback=cancel_callback)
-            self._active_runner = runner
-            try:
-                result = runner.run_llama_bench(model_path, {
-                    "n_gpu_layers": bench_config.n_gpu_layers,
-                    "batch_size": bench_config.batch_size,
-                    "ubatch_size": bench_config.ubatch_size,
-                    "threads": bench_config.threads,
-                    "threads_batch": bench_config.threads_batch,
-                    "cache_type_k": bench_config.cache_type_k,
-                    "cache_type_v": bench_config.cache_type_v,
-                    "flash_attn": bench_config.flash_attn,
-                    "ctx_size": bench_config.ctx_size,
-                    "n_prompt": bench_config.n_prompt,
-                    "n_gen": bench_config.n_gen,
-                    "repetitions": bench_config.repetitions,
-                    "timeout_sec": bench_config.timeout_sec,
+        # Initialize best_result to handle empty config_list
+        best_result = None
+        
+        try:
+            for i, config in enumerate(config_list):
+                # Check for cancellation before starting
+                if self._cancel_requested:
+                    log.info(f"Benchmark sweep cancelled before configuration {i+1}")
+                    break
+                
+                # Update progress - starting this config
+                elapsed = time.time() - start_time
+                _set_benchmark_progress(model_path, {
+                    "phase": "benchmarking",
+                    "current_config_index": i,
+                    "total_configs": len(config_list),
+                    "current_config": config,
+                    "current_result": None,
+                    "best_result": best_result,
+                    "start_time": start_time,
+                    "elapsed_sec": elapsed,
                 })
-            except Exception as e:
-                self._active_runner = None
-                log.warning(f"Configuration {i+1} failed: {e}")
-                # Add failed result for completeness
-                results.append({
+                if progress_callback:
+                    progress_callback(i, len(config_list), config, None)
+            
+                # Check if we've exceeded time limit (only when max_duration_sec > 0)
+                if max_duration_sec > 0 and elapsed >= max_duration_sec:
+                    log.info(f"Time limit reached after {len(results)} configurations "
+                            f"(elapsed: {elapsed:.1f}s)")
+                    break
+
+                # Handle timeout: 0 = no timeout (None), otherwise use max_duration_sec or 600s default
+                if max_duration_sec == 0:
+                    timeout_sec = None  # No timeout for individual benchmarks
+                else:
+                    timeout_sec = max_duration_sec if max_duration_sec > 0 else 600
+
+                log.info(f"Testing configuration {i+1}/{len(config_list)}: "
+                        f"ngl={config.get('n_gpu_layers')}, "
+                        f"batch={config.get('batch_size')}, "
+                        f"threads={config.get('threads')}, "
+                        f"timeout={timeout_sec}s")
+
+                # Create benchmark config
+                bench_config = BenchmarkConfig(
+                    model_path=model_path,
+                    n_gpu_layers=config.get("n_gpu_layers", 99),
+                    batch_size=config.get("batch_size", 4096),
+                    ubatch_size=config.get("ubatch_size", 1024),
+                    threads=config.get("threads", 16),
+                    threads_batch=config.get("threads_batch", 16),
+                    cache_type_k=config.get("cache_type_k", "q4_0"),
+                    cache_type_v=config.get("cache_type_v", "q4_0"),
+                    flash_attn=config.get("flash_attn", "auto"),
+                    ctx_size=config.get("ctx_size", 128000),
+                    n_prompt=config.get("n_prompt", 512),
+                    n_gen=config.get("n_gen", 128),
+                    repetitions=2,  # Fewer repetitions for sweep speed
+                    timeout_sec=timeout_sec,
+                )
+
+                # Run llama-bench (single sequence) for sweep with cancellation support
+                runner = BenchmarkRunner(cancel_callback=cancel_callback)
+                self._active_runner = runner
+                try:
+                    result = runner.run_llama_bench(model_path, {
+                        "n_gpu_layers": bench_config.n_gpu_layers,
+                        "batch_size": bench_config.batch_size,
+                        "ubatch_size": bench_config.ubatch_size,
+                        "threads": bench_config.threads,
+                        "threads_batch": bench_config.threads_batch,
+                        "cache_type_k": bench_config.cache_type_k,
+                        "cache_type_v": bench_config.cache_type_v,
+                        "flash_attn": bench_config.flash_attn,
+                        "ctx_size": bench_config.ctx_size,
+                        "n_prompt": bench_config.n_prompt,
+                        "n_gen": bench_config.n_gen,
+                        "repetitions": bench_config.repetitions,
+                        "timeout_sec": bench_config.timeout_sec,
+                    })
+                except Exception as e:
+                    self._active_runner = None
+                    log.warning(f"Configuration {i+1} failed: {e}")
+                    # Add failed result for completeness
+                    results.append({
+                        "config": config,
+                        "success": False,
+                        "error": str(e),
+                        "pp_avg": 0,
+                        "tg_avg": 0,
+                        "timestamp": time.time(),
+                        "test_type": "automatic",
+                        "optimization_target": optimization_target,
+                    })
+                    continue
+                finally:
+                    self._active_runner = None
+
+                # Check if cancelled during run
+                if self._cancel_requested:
+                    log.info(f"Configuration {i+1} cancelled during execution")
+                    break
+
+                # Extract key metrics for optimization
+                result_dict = {
                     "config": config,
-                    "success": False,
-                    "error": str(e),
-                    "pp_avg": 0,
-                    "tg_avg": 0,
+                    "metrics": result,
+                    "success": True,
+                    "pp_avg": result.get("pp_avg", 0),
+                    "tg_avg": result.get("tg_avg", 0),
+                    "latency_p50": result.get("latency_p50"),
+                    "latency_p90": result.get("latency_p90"),
+                    "latency_p99": result.get("latency_p99"),
                     "timestamp": time.time(),
                     "test_type": "automatic",
                     "optimization_target": optimization_target,
+                    # For optimization, we'll use a combined score later
+                }
+
+                results.append(result_dict)
+
+                # Update best_result and progress - config completed
+                elapsed = time.time() - start_time
+                if result_dict.get("success", False):
+                    if best_result is None or result_dict.get("tg_avg", 0) > best_result.get("tg_avg", 0):
+                        best_result = result_dict
+
+                _set_benchmark_progress(model_path, {
+                    "phase": "benchmarking",
+                    "current_config_index": i + 1,
+                    "total_configs": len(config_list),
+                    "current_config": config,
+                    "current_result": result_dict,
+                    "best_result": best_result if best_result and best_result.get("success", False) else None,
+                    "start_time": start_time,
+                    "elapsed_sec": elapsed,
                 })
-                continue
-            finally:
-                self._active_runner = None
+                if progress_callback:
+                    progress_callback(i + 1, len(config_list), config, result_dict)
+
+                log.info(f"Configuration {i+1} completed: "
+                        f"pp_avg={result_dict['pp_avg']:.1f}, "
+                        f"tg_avg={result_dict['tg_avg']:.1f}")
+        
+            log.info(f"Benchmark sweep completed: {len(results)} configurations tested "
+                    f"(elapsed: {time.time() - start_time:.1f}s)")
             
-            # Check if cancelled during run
-            if self._cancel_requested:
-                log.info(f"Configuration {i+1} cancelled during execution")
-                break
+            # Phase 2: Run llama-batched-bench for top configurations (if time permits)
+            # This measures multi-sequence/batched performance
+            elapsed = time.time() - start_time
+            if max_duration_sec == 0:
+                log.info(f"Phase 2: No time limit (max_duration=0), running llama-batched-bench")
+            elif elapsed < max_duration_sec * 0.7:
+                log.info(f"Phase 2: Time budget OK ({elapsed:.1f}s < {max_duration_sec * 0.7:.1f}s), running llama-batched-bench")
+            else:
+                log.info(f"Phase 2: SKIPPED - time budget exceeded ({elapsed:.1f}s >= {max_duration_sec * 0.7:.1f}s)")
             
-            # Extract key metrics for optimization
-            result_dict = {
-                "config": config,
-                "metrics": result,
-                "success": True,
-                "pp_avg": result.get("pp_avg", 0),
-                "tg_avg": result.get("tg_avg", 0),
-                "latency_p50": result.get("latency_p50"),
-                "latency_p90": result.get("latency_p90"),
-                "latency_p99": result.get("latency_p99"),
-                "timestamp": time.time(),
-                "test_type": "automatic",
-                "optimization_target": optimization_target,
-                # For optimization, we'll use a combined score later
-            }
+            if max_duration_sec == 0 or elapsed < max_duration_sec * 0.7:
+                # Update progress for phase 2
+                _set_benchmark_progress(model_path, {
+                    "phase": "batched_bench",
+                    "current_config_index": len(config_list),
+                    "total_configs": len(config_list),
+                    "current_config": {},
+                    "current_result": None,
+                    "best_result": best_result if best_result and best_result.get("success", False) else None,
+                    "start_time": start_time,
+                    "elapsed_sec": time.time() - start_time,
+                })
+                
+                # Run batched bench for top 3 configurations by score
+                try:
+                    log.info(f"Phase 2: Starting llama-batched-bench for top configs")
+                    batched_results = self._run_batched_bench_phase(
+                        model_path, results, max_duration_sec, optimization_target
+                    )
+                    log.info(f"Phase 2: Completed llama-batched-bench, got {len(batched_results)} results")
+                    # Merge batched results into main results
+                    for i, r in enumerate(results):
+                        if r.get("success", False) and i < len(batched_results):
+                            r["batched_bench"] = batched_results[i]
+                except Exception as e:
+                    log.warning(f"Batched bench phase failed: {e}")
+            else:
+                log.info(f"Phase 2: Not running due to time constraints")
             
-            results.append(result_dict)
-            log.info(f"Configuration {i+1} completed: "
-                    f"pp_avg={result_dict['pp_avg']:.1f}, "
-                    f"tg_avg={result_dict['tg_avg']:.1f}")
-        
-        log.info(f"Benchmark sweep completed: {len(results)} configurations tested "
-                f"(elapsed: {time.time() - start_time:.1f}s)")
-        
-        # Phase 2: Run llama-batched-bench for top configurations (if time permits)
-        # This measures multi-sequence/batched performance
-        elapsed = time.time() - start_time
-        if max_duration_sec == 0:
-            log.info(f"Phase 2: No time limit (max_duration=0), running llama-batched-bench")
-        elif elapsed < max_duration_sec * 0.7:
-            log.info(f"Phase 2: Time budget OK ({elapsed:.1f}s < {max_duration_sec * 0.7:.1f}s), running llama-batched-bench")
-        else:
-            log.info(f"Phase 2: SKIPPED - time budget exceeded ({elapsed:.1f}s >= {max_duration_sec * 0.7:.1f}s)")
-        
-        if max_duration_sec == 0 or elapsed < max_duration_sec * 0.7:
-            # Run batched bench for top 3 configurations by score
-            try:
-                log.info(f"Phase 2: Starting llama-batched-bench for top configs")
-                batched_results = self._run_batched_bench_phase(
-                    model_path, results, max_duration_sec, optimization_target
-                )
-                log.info(f"Phase 2: Completed llama-batched-bench, got {len(batched_results)} results")
-                # Merge batched results into main results
-                for i, r in enumerate(results):
-                    if r.get("success", False) and i < len(batched_results):
-                        r["batched_bench"] = batched_results[i]
-            except Exception as e:
-                log.warning(f"Batched bench phase failed: {e}")
-        else:
-            log.info(f"Phase 2: Not running due to time constraints")
-        
-        return results
+            # Final progress update
+            _set_benchmark_progress(model_path, {
+                "phase": "complete",
+                "current_config_index": len(config_list),
+                "total_configs": len(config_list),
+                "current_config": {},
+                "current_result": None,
+                "best_result": best_result if best_result and best_result.get("success", False) else None,
+                "start_time": start_time,
+                "elapsed_sec": time.time() - start_time,
+            })
+            if progress_callback:
+                progress_callback(len(config_list), len(config_list), {}, best_result if best_result and best_result.get("success", False) else None)
+            
+            return results
+        finally:
+            _clear_benchmark_progress(model_path)
+
 
     def _run_batched_bench_phase(
         self,
@@ -969,7 +1083,7 @@ class BenchmarkOptimizer:
         model_path: str,
         max_duration_sec: int = 0,  # 0 = no limit
         optimization_target: str = 'throughput',
-        progress_callback=None,
+        progress_callback: Optional[Callable[[int, int, Dict[str, Any], Optional[Dict[str, Any]]], None]] = None,
     ) -> Dict[str, Any]:
         """
         Run a focused deep sweep using llama-batched-bench native sweep capability.
@@ -996,9 +1110,23 @@ class BenchmarkOptimizer:
         if not os.path.exists(model_path):
             raise FileNotFoundError(f"Model file not found: {model_path}")
         
-# Register this optimizer instance for cancellation support
+        # Register this optimizer instance for cancellation support
         _register_optimizer(model_path, self)
+        
         try:
+            # Initialize progress tracking
+            start_time = time.time()
+            _set_benchmark_progress(model_path, {
+                "phase": "deep_sweep",
+                "current_config_index": 0,
+                "total_configs": 0,
+                "current_config": {},
+                "current_result": None,
+                "best_result": None,
+                "start_time": start_time,
+                "elapsed_sec": 0,
+            })
+            
             # Get hardware info
             hardware_info = get_hardware_info()
             
@@ -1215,24 +1343,53 @@ class BenchmarkOptimizer:
             run_configs = unique_configs
             log.info(f"Deep sweep: {len(run_configs)} batched-bench runs planned")
             
+            # Update progress tracking with total configs
+            _set_benchmark_progress(model_path, {
+                "phase": "deep_sweep",
+                "current_config_index": 0,
+                "total_configs": len(run_configs),
+                "current_config": {},
+                "current_result": None,
+                "best_result": None,
+                "start_time": start_time,
+                "elapsed_sec": 0,
+            })
+            
             # Reset cancellation flag at start
             self._cancel_requested = False
             
             # Run batched-bench for each config with per-run sweep parameters
             all_results = []
-            start_time = time.time()
             
             def cancel_callback():
                 """Callback to signal cancellation to the runner."""
                 self._cancel_requested = True
             
+            # Initialize best_result to handle empty run_configs
+            best_result = None
+            
             for i, config in enumerate(run_configs):
+                # Update progress - starting this config
+                elapsed = time.time() - start_time
+                _set_benchmark_progress(model_path, {
+                    "phase": "deep_sweep",
+                    "current_config_index": i,
+                    "total_configs": len(run_configs),
+                    "current_config": config,
+                    "current_result": None,
+                    "best_result": best_result,
+                    "start_time": start_time,
+                    "elapsed_sec": elapsed,
+                })
+                if progress_callback:
+                    progress_callback(i, len(run_configs), config, None)
+                
                 # Check for cancellation before starting
                 if self._cancel_requested:
                     log.info(f"Deep sweep cancelled before run {i+1}")
                     break
                 
-                if max_duration_sec > 0 and (time.time() - start_time) >= max_duration_sec:
+                if max_duration_sec > 0 and elapsed >= max_duration_sec:
                     log.info(f"Deep sweep time limit reached ({max_duration_sec}s), stopping")
                     break
                 
@@ -1306,8 +1463,32 @@ class BenchmarkOptimizer:
                 }
                 all_results.append(run_result)
                 
+                # Update progress - run completed
+                elapsed = time.time() - start_time
+                best_result = None
+                successful = [r for r in all_results if r.get("success", False)]
+                if successful:
+                    if optimization_target == 'throughput':
+                        best_result = max(successful, key=lambda x: x.get("batched_throughput", 0))
+                    elif optimization_target == 'latency':
+                        best_result = min(successful, key=lambda x: x.get("latency_p50", float('inf')))
+                    else:
+                        best_result = max(successful, key=lambda x: 
+                            (x.get("pp_avg", 0) * x.get("batched_throughput", 0)) ** 0.5 
+                            if x.get("pp_avg", 0) > 0 and x.get("batched_throughput", 0) > 0 else 0)
+                
+                _set_benchmark_progress(model_path, {
+                    "phase": "deep_sweep",
+                    "current_config_index": i + 1,
+                    "total_configs": len(run_configs),
+                    "current_config": config,
+                    "current_result": run_result,
+                    "best_result": best_result,
+                    "start_time": start_time,
+                    "elapsed_sec": elapsed,
+                })
                 if progress_callback:
-                    progress_callback(i+1, len(run_configs), config, run_result)
+                    progress_callback(i + 1, len(run_configs), config, run_result)
             
             # Find best result by optimization target
             successful = [r for r in all_results if r.get("success", False)]
@@ -1326,9 +1507,25 @@ class BenchmarkOptimizer:
                 
                 best_config = best_result.get("config", {})
                 best_score = best_result.get("batched_throughput", 0)
+            else:
+                best_result = None
+            
+            # Final progress update
+            elapsed = time.time() - start_time
+            _set_benchmark_progress(model_path, {
+                "phase": "complete",
+                "current_config_index": len(run_configs),
+                "total_configs": len(run_configs),
+                "current_config": {},
+                "current_result": None,
+                "best_result": best_result if best_result else None,
+                "start_time": start_time,
+                "elapsed_sec": elapsed,
+            })
+            if progress_callback:
+                progress_callback(len(run_configs), len(run_configs), {}, best_result if best_result else None)
             
             # Prepare summary
-            elapsed = time.time() - start_time
             summary = {
                 "model_path": model_path,
                 "model_max_context": model_ctx,
@@ -1363,6 +1560,7 @@ class BenchmarkOptimizer:
             
             return summary
         finally:
+            _clear_benchmark_progress(model_path)
             # Unregister this optimizer instance
             _unregister_optimizer(model_path)
     
