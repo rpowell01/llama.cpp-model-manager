@@ -171,12 +171,11 @@ llama.cpp-model-manager/
 │   ├── models.example.json    # Example model configuration
 │   └── example_benchmark_result.json
 ├── docs/                # Documentation
-│   ├── BENCHMARK_DESIGN.md
+│   ├── BENCHMARK_DESIGN.md       # Benchmark parameter space & API contract
+│   ├── BENCHMARK_PROGRESS.md     # Benchmark progress tracking & UI enhancements
 │   ├── CODING_TEST_PROMPT.md
-│   ├── llama.cpp-parameters-reference.md
-│   ├── BENCHMARK_DESIGN.md
-│   ├── BENCHMARK_PROGRESS.md     # Benchmark progress & UI enhancements
-│   └── SCHEDULING_METRICS_INVESTIGATION.md
+│   ├── llama.cpp-parameters-reference.md  # llama.cpp CLI parameters
+│   └── SCHEDULING_METRICS_INVESTIGATION.md  # Metrics scheduling investigation
 ├── logs/                # Runtime log files (webapp.log, server.log, etc.)
 ├── README.md            # This file
 ├── AGENTS.md            # Agent configuration
@@ -419,6 +418,19 @@ Thank you to both teams for their hard work and excellent open-source software.
 This project is licensed under the MIT License — see the [LICENSE](LICENSE) file for details.
 
 The llama.cpp and mnemonic-proxy projects are separately licensed under their respective licenses.
+
+---
+
+## Documentation
+
+Comprehensive documentation is available in the `docs/` directory:
+
+| Document | Description |
+|----------|-------------|
+| [BENCHMARK_DESIGN.md](docs/BENCHMARK_DESIGN.md) | Benchmark parameter space, API contract, llama-bench/llama-batched-bench CLI options, caching strategy, and implementation plan |
+| [BENCHMARK_PROGRESS.md](docs/BENCHMARK_PROGRESS.md) | Real-time benchmark progress tracking (SSE), UI enhancements, historical comparison, deep sweep features, and bug fixes |
+| [llama.cpp-parameters-reference.md](docs/llama.cpp-parameters-reference.md) | Reference for llama.cpp CLI parameters and configuration options |
+| [SCHEDULING_METRICS_INVESTIGATION.md](docs/SCHEDULING_METRICS_INVESTIGATION.md) | Investigation of metrics scheduling and export architecture |
 
 ---
 
