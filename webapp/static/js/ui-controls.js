@@ -3433,8 +3433,9 @@ content.querySelectorAll('.panel-section h3').forEach(h3 => {
             const throughputCellClass = r.success ? getCellClass(r.batched_throughput, bestThroughput, worstThroughput, true) : '';
             const ppCellClass = r.success ? getCellClass(r.pp_avg, bestThroughput, worstThroughput, true) : '';
             const tgCellClass = r.success ? getCellClass(r.tg_avg, bestThroughput, worstThroughput, true) : '';
-            // For latency (lower is better), bestLatency is lowest, worstLatency is highest
-            const latencyCellClass = r.success && r.latency_p50 ? getCellClass(r.latency_p50, bestLatency, worstLatency, false) : '';
+            // For latency (lower is better), bestLatency is lowest, worstLatency is highest.
+            // getCellClass normalization assumes best > worst, so swap for lower-is-better metrics.
+            const latencyCellClass = r.success && r.latency_p50 ? getCellClass(r.latency_p50, worstLatency, bestLatency, false) : '';
 
             // Sparkline canvas (will be drawn after DOM insertion)
             const sparklineId = `sparkline-${groupId}-${idx}`;
@@ -4042,8 +4043,9 @@ content.querySelectorAll('.panel-section h3').forEach(h3 => {
           }
           
           const throughputCellClass = r.success ? getCellClass(r.tg_avg, bestThroughput, worstThroughput, true) : '';
-          // For latency (lower is better), bestThroughput gives lowest latency, worstThroughput gives highest
-          const latencyCellClass = r.success ? getCellClass(1000/r.tg_avg, 1000/bestThroughput, 1000/worstThroughput, false) : '';
+          // For latency (lower is better), bestThroughput gives lowest latency, worstThroughput gives highest.
+          // getCellClass normalization assumes best > worst, so swap for lower-is-better metrics.
+          const latencyCellClass = r.success ? getCellClass(1000/r.tg_avg, 1000/worstThroughput, 1000/bestThroughput, false) : '';
 
           // Sparkline canvas (will be drawn after DOM insertion)
           const sparklineId = `sparkline-${groupId}-${idx}`;
