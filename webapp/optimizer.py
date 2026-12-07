@@ -20,7 +20,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from webapp.benchmarks import BenchmarkRunner, BenchmarkConfig, BenchmarkError
 from webapp.routes.system import compute_optimal_settings, get_hardware_info
-from webapp.config import LLAMA_CLI, WSL
+from webapp.config import LLAMA_CLI, WSL, BENCHMARK_HISTORY_MAX_RUNS, BENCHMARK_HISTORY_TTL_DAYS
 
 log = logging.getLogger("llamaweb.optimizer")
 
@@ -176,6 +176,33 @@ class BenchmarkOptimizer:
             
         return sanitized
 
+    def _get_llama_cpp_version(self) -> Optional[str]:
+        """Get llama.cpp version from the binary."""
+        try:
+            from webapp.config import LLAMA_SERVER
+            result = subprocess.run(
+                [str(LLAMA_SERVER), "--version"],
+                capture_output=True, text=True, timeout=5
+            )
+            if result.returncode == 0 and result.stdout.strip():
+                return result.stdout.strip()
+        except Exception as e:
+            log.debug(f"Failed to get llama.cpp version: {e}")
+        return None
+
+    def _get_gpu_driver_version(self, hardware_info: Dict[str, Any]) -> Optional[str]:
+        """Get GPU driver version from hardware info."""
+        try:
+            gpu_info = hardware_info.get("gpu_info", [])
+            if gpu_info:
+                # Return the first GPU's driver version
+                for gpu in gpu_info:
+                    if gpu.get("driver_version"):
+                        return gpu["driver_version"]
+        except Exception as e:
+            log.debug(f"Failed to get GPU driver version: {e}")
+        return None
+
     @staticmethod
     def _estimate_kv_cache_gb(
         ctx_size: int,
@@ -326,8 +353,59 @@ class BenchmarkOptimizer:
         try:
             with open(cache_path, 'r') as f:
                 cached = json.load(f)
-                 
-            # Check if cache is expired (TTL: 30 days)
+            
+            # Check if this is the new history format (has 'history' key)
+            if "history" in cached:
+                # New format: return the full cache with history
+                # Filter out expired entries
+                now = time.time()
+                ttl_seconds = BENCHMARK_HISTORY_TTL_DAYS * 24 * 3600
+                valid_history = []
+                for entry in cached.get("history", []):
+                    entry_ts = entry.get("timestamp", 0)
+                    if now - entry_ts <= ttl_seconds:
+                        valid_history.append(entry)
+                
+                if not valid_history:
+                    log.info(f"All history entries expired for key {cache_key}")
+                    return None
+                
+                cached["history"] = valid_history
+                
+                # Check hardware against the most recent entry
+                latest_entry = valid_history[-1]
+                cached_hw_info = latest_entry.get("hardware_info", {})
+                
+                hw_changed = False
+                key_attrs = [
+                    "cpu_count_logical", "cpu_count_physical", "memory_total_gb",
+                    "total_gpu_vram_gb", "has_nvidia_gpu", "has_amd_gpu", "has_intel_gpu"
+                ]
+                
+                for attr in key_attrs:
+                    if cached_hw_info.get(attr) != current_hw_info.get(attr):
+                        hw_changed = True
+                        break
+                        
+                if hw_changed:
+                    log.info(f"Hardware changed, invalidating cache for key {cache_key}")
+                    return None
+                
+                # Backward compatibility: expose latest run's fields at top level
+                latest_entry = valid_history[-1]
+                cached["timestamp"] = latest_entry.get("timestamp")
+                cached["hardware_info"] = latest_entry.get("hardware_info", {})
+                cached["benchmark_results"] = latest_entry.get("benchmark_results", [])
+                cached["optimal_settings"] = latest_entry.get("optimal_settings", {})
+                cached["optimization_target"] = latest_entry.get("optimization_target", "balanced")
+                cached["model_info"] = latest_entry.get("model_info", {})
+                cached["fallback_reason"] = latest_entry.get("fallback_reason")
+                cached["llama_cpp_version"] = latest_entry.get("llama_cpp_version")
+                cached["gpu_driver_version"] = latest_entry.get("gpu_driver_version")
+                log.info(f"Loaded optimization history from cache: {cache_key} ({len(valid_history)} runs)")
+                return cached
+            
+            # Legacy format (single entry) - convert to new format for compatibility
             timestamp = cached.get("timestamp", 0)
             if time.time() - timestamp > 30 * 24 * 3600:  # 30 days in seconds
                 log.info(f"Cache expired for key {cache_key}")
@@ -336,7 +414,6 @@ class BenchmarkOptimizer:
             # Check if hardware has changed
             cached_hw_info = cached.get("hardware_info", {})
              
-            # Simple hardware change detection - compare key attributes
             hw_changed = False
             key_attrs = [
                 "cpu_count_logical", "cpu_count_physical", "memory_total_gb",
@@ -352,39 +429,328 @@ class BenchmarkOptimizer:
                 log.info(f"Hardware changed, invalidating cache for key {cache_key}")
                 return None
                  
-            log.info(f"Loaded optimization result from cache: {cache_key}")
+            log.info(f"Loaded legacy optimization result from cache: {cache_key}")
             return cached
-            
+             
         except (json.JSONDecodeError, OSError) as e:
             log.warning(f"Failed to load cache {cache_path}: {e}")
             return None
 
     def _save_to_cache(self, cache_key: str, result: Dict[str, Any], hardware_info: Dict[str, Any]) -> None:
         """
-        Save optimization result to cache.
+        Save optimization result to cache with history support.
         
         Args:
             cache_key: Cache key to store under
-            result: Result dictionary to cache
+            result: Result dictionary to cache (single run result)
             hardware_info: Current hardware information to store in cache
         """
         log.info(f"Attempting to save cache: {cache_key}")
         cache_path = self._get_cache_path(cache_key)
         try:
-            # Add timestamp and hardware info to result for cache validation
-            result_to_cache = result.copy()
-            result_to_cache["timestamp"] = time.time()
-            result_to_cache["hardware_info"] = hardware_info
+            # Load existing cache to append to history
+            existing_cache = {"history": []}
+            if cache_path.exists():
+                try:
+                    with open(cache_path, 'r') as f:
+                        existing_cache = json.load(f)
+                    # Convert legacy format to new format
+                    if "history" not in existing_cache:
+                        legacy_entry = {
+                            "timestamp": existing_cache.get("timestamp", time.time()),
+                            "hardware_info": existing_cache.get("hardware_info", {}),
+                            "benchmark_results": existing_cache.get("benchmark_results", []),
+                            "optimal_settings": existing_cache.get("optimal_settings", {}),
+                            "optimization_target": existing_cache.get("optimization_target", "balanced"),
+                            "model_info": existing_cache.get("model_info", {}),
+                            "pinned": False,
+                            "llama_cpp_version": existing_cache.get("llama_cpp_version"),
+                            "gpu_driver_version": existing_cache.get("gpu_driver_version"),
+                        }
+                        existing_cache = {"history": [legacy_entry]}
+                except (json.JSONDecodeError, OSError):
+                    existing_cache = {"history": []}
+            
+            # Create new history entry
+            new_entry = {
+                "timestamp": time.time(),
+                "hardware_info": hardware_info,
+                "benchmark_results": result.get("benchmark_results", []),
+                "optimal_settings": result.get("optimal_settings", {}),
+                "optimization_target": result.get("optimization_target", "balanced"),
+                "model_info": result.get("model_info", {}),
+                "pinned": False,
+                "llama_cpp_version": result.get("llama_cpp_version"),
+                "gpu_driver_version": result.get("gpu_driver_version"),
+                "fallback_reason": result.get("fallback_reason"),
+            }
+            
+            # Add to history
+            existing_cache["history"].append(new_entry)
+            
+            # Apply retention policy: keep pinned entries + most recent non-pinned up to max
+            pinned_entries = [e for e in existing_cache["history"] if e.get("pinned", False)]
+            non_pinned_entries = [e for e in existing_cache["history"] if not e.get("pinned", False)]
+            
+            # Sort non-pinned by timestamp (newest first)
+            non_pinned_entries.sort(key=lambda e: e.get("timestamp", 0), reverse=True)
+            
+            # Keep only max_runs non-pinned entries
+            max_non_pinned = BENCHMARK_HISTORY_MAX_RUNS - len(pinned_entries)
+            if max_non_pinned < 0:
+                max_non_pinned = 0
+            non_pinned_entries = non_pinned_entries[:max_non_pinned]
+            
+            # Combine: pinned entries (sorted by timestamp) + recent non-pinned
+            pinned_entries.sort(key=lambda e: e.get("timestamp", 0))
+            existing_cache["history"] = pinned_entries + non_pinned_entries
+            
+            # Also apply TTL cleanup
+            now = time.time()
+            ttl_seconds = BENCHMARK_HISTORY_TTL_DAYS * 24 * 3600
+            existing_cache["history"] = [
+                e for e in existing_cache["history"]
+                if e.get("pinned", False) or (now - e.get("timestamp", 0)) <= ttl_seconds
+            ]
+            
+            # Save with metadata
+            cache_data = {
+                "history": existing_cache["history"],
+                "cache_key": cache_key,
+                "updated_at": time.time(),
+            }
             
             with open(cache_path, 'w') as f:
-                json.dump(result_to_cache, f, indent=2)
+                json.dump(cache_data, f, indent=2)
             
-            log.info(f"Saved optimization result to cache: {cache_key}")
+            log.info(f"Saved optimization result to cache: {cache_key} (history: {len(existing_cache['history'])} runs)")
         except OSError as e:
             log.warning(f"Failed to save cache {cache_path}: {e}")
         except Exception as e:
             log.exception(f"Unexpected error saving cache {cache_path}: {e}")
             raise
+
+    def get_benchmark_history(self, model_path: str, hardware_info: Dict[str, Any], 
+                               optimization_target: str = "balanced") -> Optional[Dict[str, Any]]:
+        """
+        Get full benchmark history for a model.
+        
+        Args:
+            model_path: Path to model file
+            hardware_info: Current hardware information
+            optimization_target: Optimization target ('balanced', 'throughput', 'latency')
+            
+        Returns:
+            Dictionary with history array or None if not found
+        """
+        cache_key = self._generate_cache_key(model_path, hardware_info, optimization_target)
+        return self._load_from_cache(cache_key, hardware_info)
+
+    def pin_benchmark_run(self, model_path: str, hardware_info: Dict[str, Any],
+                           optimization_target: str, run_index: int, pinned: bool = True) -> bool:
+        """
+        Pin or unpin a benchmark run in history.
+        
+        Args:
+            model_path: Path to model file
+            hardware_info: Current hardware information
+            optimization_target: Optimization target
+            run_index: Index of the run in history (0 = oldest)
+            pinned: Whether to pin (True) or unpin (False)
+            
+        Returns:
+            True if successful, False otherwise
+        """
+        cache_key = self._generate_cache_key(model_path, hardware_info, optimization_target)
+        cache_path = self._get_cache_path(cache_key)
+        
+        if not cache_path.exists():
+            return False
+            
+        try:
+            with open(cache_path, 'r') as f:
+                cached = json.load(f)
+            
+            if "history" not in cached or run_index >= len(cached["history"]):
+                return False
+            
+            cached["history"][run_index]["pinned"] = pinned
+            
+            with open(cache_path, 'w') as f:
+                json.dump(cached, f, indent=2)
+                
+            log.info(f"{'Pinned' if pinned else 'Unpinned'} benchmark run {run_index} for {cache_key}")
+            return True
+        except Exception as e:
+            log.error(f"Failed to pin/unpin benchmark run: {e}")
+            return False
+
+    def compare_benchmark_runs(self, model_path: str, hardware_info: Dict[str, Any],
+                                optimization_target: str, current_index: int = -1,
+                                baseline_index: Optional[int] = None) -> Optional[Dict[str, Any]]:
+        """
+        Compare two benchmark runs and return diff analysis.
+        
+        Args:
+            model_path: Path to model file
+            hardware_info: Current hardware information
+            optimization_target: Optimization target
+            current_index: Index of current run (-1 = latest)
+            baseline_index: Index of baseline run (None = previous run)
+            
+        Returns:
+            Comparison dict with throughput diff, config drift, hardware changes
+        """
+        history_data = self.get_benchmark_history(model_path, hardware_info, optimization_target)
+        if not history_data or "history" not in history_data:
+            return None
+            
+        history = history_data["history"]
+        if len(history) < 2:
+            return None
+            
+        # Resolve indices
+        if current_index < 0:
+            current_index = len(history) + current_index
+        if baseline_index is None:
+            baseline_index = current_index - 1
+        if baseline_index < 0:
+            baseline_index = 0
+            
+        if current_index >= len(history) or baseline_index >= len(history):
+            return None
+            
+        current_run = history[current_index]
+        baseline_run = history[baseline_index]
+        
+        # Compare throughput
+        current_results = current_run.get("benchmark_results", [])
+        baseline_results = baseline_run.get("benchmark_results", [])
+        
+        current_successful = [r for r in current_results if r.get("success", False) and r.get("tg_avg")]
+        baseline_successful = [r for r in baseline_results if r.get("success", False) and r.get("tg_avg")]
+        
+        current_best = max(current_successful, key=lambda r: r["tg_avg"]) if current_successful else None
+        baseline_best = max(baseline_successful, key=lambda r: r["tg_avg"]) if baseline_successful else None
+        
+        throughput_diff = None
+        throughput_diff_pct = None
+        regression = False
+        
+        if current_best and baseline_best:
+            throughput_diff = current_best["tg_avg"] - baseline_best["tg_avg"]
+            throughput_diff_pct = (throughput_diff / baseline_best["tg_avg"]) * 100
+            regression = throughput_diff_pct < -5  # >5% slower
+            
+        # Compare configurations
+        current_config = current_best.get("config", {}) if current_best else {}
+        baseline_config = baseline_best.get("config", {}) if baseline_best else {}
+        
+        config_drift = {}
+        all_config_keys = set(current_config.keys()) | set(baseline_config.keys())
+        for key in all_config_keys:
+            current_val = current_config.get(key)
+            baseline_val = baseline_config.get(key)
+            if current_val != baseline_val:
+                config_drift[key] = {
+                    "current": current_val,
+                    "baseline": baseline_val
+                }
+                
+        # Compare hardware
+        current_hw = current_run.get("hardware_info", {})
+        baseline_hw = baseline_run.get("hardware_info", {})
+        
+        hw_changes = {}
+        hw_keys = [
+            "total_gpu_vram_gb", "has_nvidia_gpu", "has_amd_gpu", "has_intel_gpu",
+            "memory_total_gb", "cpu_count_logical", "cpu_count_physical"
+        ]
+        for key in hw_keys:
+            if current_hw.get(key) != baseline_hw.get(key):
+                hw_changes[key] = {
+                    "current": current_hw.get(key),
+                    "baseline": baseline_hw.get(key)
+                }
+                
+        # Version changes
+        version_changes = {}
+        if current_run.get("llama_cpp_version") != baseline_run.get("llama_cpp_version"):
+            version_changes["llama_cpp_version"] = {
+                "current": current_run.get("llama_cpp_version"),
+                "baseline": baseline_run.get("llama_cpp_version")
+            }
+        if current_run.get("gpu_driver_version") != baseline_run.get("gpu_driver_version"):
+            version_changes["gpu_driver_version"] = {
+                "current": current_run.get("gpu_driver_version"),
+                "baseline": baseline_run.get("gpu_driver_version")
+            }
+            
+        return {
+            "current_run_index": current_index,
+            "baseline_run_index": baseline_index,
+            "current_timestamp": current_run.get("timestamp"),
+            "baseline_timestamp": baseline_run.get("timestamp"),
+            "throughput": {
+                "current": current_best["tg_avg"] if current_best else None,
+                "baseline": baseline_best["tg_avg"] if baseline_best else None,
+                "diff": throughput_diff,
+                "diff_pct": throughput_diff_pct,
+                "regression": regression
+            },
+            "config_drift": config_drift,
+            "hardware_changes": hw_changes,
+            "version_changes": version_changes,
+            "current_pinned": current_run.get("pinned", False),
+            "baseline_pinned": baseline_run.get("pinned", False),
+        }
+
+    def get_trend_data(self, model_path: str, hardware_info: Dict[str, Any],
+                        optimization_target: str, metric: str = "throughput",
+                        max_runs: int = 10) -> List[Dict[str, Any]]:
+        """
+        Get trend data for charting (last N runs).
+        
+        Args:
+            model_path: Path to model file
+            hardware_info: Current hardware information
+            optimization_target: Optimization target
+            metric: Metric to track ('throughput', 'latency')
+            max_runs: Maximum number of runs to return
+            
+        Returns:
+            List of {timestamp, value, run_index, pinned} for charting
+        """
+        history_data = self.get_benchmark_history(model_path, hardware_info, optimization_target)
+        if not history_data or "history" not in history_data:
+            return []
+            
+        history = history_data["history"]
+        trend = []
+        
+        for i, run in enumerate(history[-max_runs:]):
+            actual_index = max(0, len(history) - max_runs) + i
+            results = run.get("benchmark_results", [])
+            successful = [r for r in results if r.get("success", False) and r.get("tg_avg")]
+            
+            if successful:
+                if metric == "throughput":
+                    value = max(r["tg_avg"] for r in successful)
+                elif metric == "latency":
+                    value = min(1000 / r["tg_avg"] for r in successful if r["tg_avg"] > 0)
+                else:
+                    value = max(r["tg_avg"] for r in successful)
+                    
+                trend.append({
+                    "timestamp": run.get("timestamp"),
+                    "value": value,
+                    "run_index": actual_index,
+                    "pinned": run.get("pinned", False),
+                    "llama_cpp_version": run.get("llama_cpp_version"),
+                    "gpu_driver_version": run.get("gpu_driver_version"),
+                })
+                
+        return trend
 
     def generate_config_combinations(
         self,
@@ -1743,6 +2109,8 @@ class BenchmarkOptimizer:
                 "model_info": model_info,
                 "cache_key": self._generate_cache_key(model_path, hardware_info, optimization_target),
                 "optimization_target": optimization_target,
+                "llama_cpp_version": self._get_llama_cpp_version(),
+                "gpu_driver_version": self._get_gpu_driver_version(hardware_info),
             }
             self._save_to_cache(
                 self._generate_cache_key(model_path, hardware_info, optimization_target),
@@ -2228,7 +2596,9 @@ class BenchmarkOptimizer:
                     "model_info": model_info,
                     "cache_key": cache_key,
                     "optimization_target": optimization_target,
-                    "fallback_reason": "no_configurations_generated"
+                    "fallback_reason": "no_configurations_generated",
+                    "llama_cpp_version": self._get_llama_cpp_version(),
+                    "gpu_driver_version": self._get_gpu_driver_version(hardware_info),
                 }
                 
                 # Save to cache to prevent repeated attempts
@@ -2400,6 +2770,8 @@ class BenchmarkOptimizer:
                 "cache_key": cache_key,
                 "optimization_target": optimization_target,
                 "new_benchmarks_run": new_benchmarks_run,
+                "llama_cpp_version": self._get_llama_cpp_version(),
+                "gpu_driver_version": self._get_gpu_driver_version(hardware_info),
             }
             
             # Save to cache with all historical results
@@ -2725,6 +3097,8 @@ class BenchmarkOptimizer:
                 "model_info": model_info,
                 "cache_key": cache_key,
                 "optimization_target": cached_result.get("optimization_target", "balanced") if cached_result else "balanced",
+                "llama_cpp_version": self._get_llama_cpp_version(),
+                "gpu_driver_version": self._get_gpu_driver_version(hardware_info),
             }
             self._save_to_cache(cache_key, result_to_cache, hardware_info)
             

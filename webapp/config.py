@@ -842,6 +842,28 @@ else:
 BENCHMARK_ENABLED_STR = os.getenv("BENCHMARK_ENABLED", "true").strip().lower()
 BENCHMARK_ENABLED = BENCHMARK_ENABLED_STR in ("true", "1", "yes", "on")
 
+# BENCHMARK_HISTORY_MAX_RUNS: Maximum number of historical benchmark runs to retain per model
+# Valid range: 1-100. Default: 10
+try:
+    BENCHMARK_HISTORY_MAX_RUNS = int(os.getenv("BENCHMARK_HISTORY_MAX_RUNS", "10"))
+except ValueError:
+    BENCHMARK_HISTORY_MAX_RUNS = 10
+if BENCHMARK_HISTORY_MAX_RUNS < 1:
+    BENCHMARK_HISTORY_MAX_RUNS = 1
+elif BENCHMARK_HISTORY_MAX_RUNS > 100:
+    BENCHMARK_HISTORY_MAX_RUNS = 100
+
+# BENCHMARK_HISTORY_TTL_DAYS: Time-to-live for historical benchmark runs in days
+# Valid range: 1-365. Default: 30
+try:
+    BENCHMARK_HISTORY_TTL_DAYS = int(os.getenv("BENCHMARK_HISTORY_TTL_DAYS", "30"))
+except ValueError:
+    BENCHMARK_HISTORY_TTL_DAYS = 30
+if BENCHMARK_HISTORY_TTL_DAYS < 1:
+    BENCHMARK_HISTORY_TTL_DAYS = 1
+elif BENCHMARK_HISTORY_TTL_DAYS > 365:
+    BENCHMARK_HISTORY_TTL_DAYS = 365
+
 # ──────────────────────────────────────────────────────────────────────────────
 # Metrics export configuration
 #

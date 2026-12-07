@@ -693,12 +693,15 @@ class TestCacheOperations(unittest.TestCase):
         # Load immediately - should work
         loaded = optimizer._load_from_cache(cache_key, hw_info)
         self.assertIsNotNone(loaded)
+        self.assertIn("history", loaded)
         
-        # Manually modify the cache file to have old timestamp
+        # Manually modify the cache file to have old timestamp in history entry
         cache_path = optimizer._get_cache_path(cache_key)
         with open(cache_path, 'r') as f:
             cached = json.load(f)
-        cached["timestamp"] = time.time() - (31 * 24 * 3600)  # 31 days ago
+        # Modify the timestamp in the history entry
+        if cached.get("history") and len(cached["history"]) > 0:
+            cached["history"][0]["timestamp"] = time.time() - (31 * 24 * 3600)  # 31 days ago
         with open(cache_path, 'w') as f:
             json.dump(cached, f)
         
@@ -1226,11 +1229,14 @@ class TestOptimizeFallbackPaths(unittest.TestCase):
         cache_files = list(self.test_dir.glob("*.json"))
         self.assertGreater(len(cache_files), 0)
         
-        # Load and verify cache content
+        # Load and verify cache content (new format uses history array)
         with open(cache_files[0]) as f:
             cached = json.load(f)
-        self.assertIn("fallback_reason", cached)
-        self.assertEqual(cached["fallback_reason"], "no_configurations_generated")
+        self.assertIn("history", cached)
+        self.assertGreater(len(cached["history"]), 0)
+        # Check the first (and only) history entry for fallback_reason
+        self.assertIn("fallback_reason", cached["history"][0])
+        self.assertEqual(cached["history"][0]["fallback_reason"], "no_configurations_generated")
 
 
 class TestOptimizeInitPermissionError(unittest.TestCase):

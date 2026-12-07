@@ -1227,35 +1227,42 @@ def api_benchmark_history():
         hardware_info = get_hardware_info()
         
         optimizer = BenchmarkOptimizer(config.BENCHMARK_CACHE_DIR)
-        cache_key = optimizer._generate_cache_key(str(model_path), hardware_info)
-        cached_result = optimizer._load_from_cache(cache_key, hardware_info)
         
-        if cached_result is None:
+        # Get full history using new method
+        history_data = optimizer.get_benchmark_history(str(model_path), hardware_info)
+        
+        if history_data is None or "history" not in history_data:
             return jsonify({
                 "error": "No benchmark history found for this model on current hardware",
                 "model": model_name,
             }), 404
         
+        # Get the latest run for backward compatibility
+        history = history_data["history"]
+        latest_run = history[-1] if history else {}
+        
         # Convert optimal_settings format
-        optimal_settings = cached_result.get("optimal_settings", {}).copy()
+        optimal_settings = latest_run.get("optimal_settings", {}).copy()
         if "n_gpu_layers" in optimal_settings:
             optimal_settings["gpu_layers"] = optimal_settings.pop("n_gpu_layers")
         
         response = {
+            "history": history,
             "optimal_settings": optimal_settings,
-            "benchmark_results": cached_result.get("benchmark_results", []),
-            "hardware_info": cached_result.get("hardware_info", hardware_info),
+            "benchmark_results": latest_run.get("benchmark_results", []),
+            "hardware_info": latest_run.get("hardware_info", hardware_info),
             "cached": True,
             "duration_sec": 0,
-            "optimization_target": cached_result.get("optimization_target", "balanced"),
+            "optimization_target": latest_run.get("optimization_target", "balanced"),
             "model": model_name,
+            "history_count": len(history),
         }
         
         # Include fallback reason if present
-        if "fallback_reason" in cached_result:
-            response["fallback_reason"] = cached_result["fallback_reason"]
+        if "fallback_reason" in latest_run:
+            response["fallback_reason"] = latest_run["fallback_reason"]
         
-        log.info(f"Benchmark history retrieved for '{model_name}' (cached results: {len(cached_result.get('benchmark_results', []))})")
+        log.info(f"Benchmark history retrieved for '{model_name}' ({len(history)} historical runs)")
         
         return jsonify(response)
         
@@ -1265,6 +1272,400 @@ def api_benchmark_history():
     except Exception as e:
         log.exception(f"Benchmark history retrieval failed for '{model_name}'")
         return jsonify({"error": f"History retrieval failed: {str(e)}"}), 500
+
+
+@system_bp.route("/api/benchmark-history/pin", methods=["POST"])
+def api_benchmark_history_pin():
+    """
+    Pin or unpin a benchmark run in history.
+    
+    Request body:
+        {
+            "model": "string",
+            "optimization_target": "balanced"|"throughput"|"latency",
+            "run_index": int,
+            "pinned": boolean
+        }
+    """
+    from flask import request
+    
+    data = request.get_json(force=True) or {}
+    
+    model_name_raw = data.get("model")
+    if model_name_raw is None:
+        return jsonify({"error": "Missing model name"}), 400
+    try:
+        model_name = str(model_name_raw).strip()
+    except Exception:
+        return jsonify({"error": "Model name must be a string"}), 400
+    
+    if not model_name:
+        return jsonify({"error": "Missing model name"}), 400
+    
+    target_raw = data.get("optimization_target", "balanced")
+    try:
+        optimization_target = str(target_raw).lower()
+    except Exception:
+        return jsonify({"error": "Optimization target must be a string"}), 400
+    
+    if optimization_target not in ("balanced", "throughput", "latency"):
+        return jsonify({"error": "Invalid optimization_target"}), 400
+    
+    run_index = data.get("run_index")
+    if not isinstance(run_index, int) or run_index < 0:
+        return jsonify({"error": "run_index must be a non-negative integer"}), 400
+    
+    pinned = data.get("pinned", True)
+    if not isinstance(pinned, bool):
+        return jsonify({"error": "pinned must be a boolean"}), 400
+    
+    models = get_models()
+    model_info = models.get(model_name)
+    
+    if not model_info:
+        return jsonify({"error": f"Unknown model '{model_name}'"}), 404
+    
+    model_path_str = model_info.get("model_path", "")
+    if not model_path_str:
+        return jsonify({"error": f"Model '{model_name}' has no associated file path"}), 400
+    
+    try:
+        from webapp.config import resolve_model_path
+        model_path = resolve_model_path(model_path_str)
+        if not model_path.exists():
+            return jsonify({"error": f"Model file not found: {model_path}"}), 404
+    except Exception as e:
+        log.exception(f"Failed to resolve model path for '{model_name}'")
+        return jsonify({"error": f"Failed to resolve model path: {e}"}), 500
+    
+    try:
+        hardware_info = get_hardware_info()
+        optimizer = BenchmarkOptimizer(config.BENCHMARK_CACHE_DIR)
+        
+        success = optimizer.pin_benchmark_run(str(model_path), hardware_info, optimization_target, run_index, pinned)
+        
+        if not success:
+            return jsonify({"error": "Failed to pin/unpin run (not found or invalid index)"}), 404
+        
+        return jsonify({"success": True, "pinned": pinned})
+        
+    except Exception as e:
+        log.exception(f"Failed to pin benchmark run for '{model_name}'")
+        return jsonify({"error": f"Pin operation failed: {str(e)}"}), 500
+
+
+@system_bp.route("/api/benchmark-history/compare", methods=["POST"])
+def api_benchmark_history_compare():
+    """
+    Compare two benchmark runs.
+    
+    Request body:
+        {
+            "model": "string",
+            "optimization_target": "balanced"|"throughput"|"latency",
+            "current_index": int (optional, default: -1 for latest),
+            "baseline_index": int (optional, default: previous run)
+        }
+    """
+    from flask import request
+    
+    data = request.get_json(force=True) or {}
+    
+    model_name_raw = data.get("model")
+    if model_name_raw is None:
+        return jsonify({"error": "Missing model name"}), 400
+    try:
+        model_name = str(model_name_raw).strip()
+    except Exception:
+        return jsonify({"error": "Model name must be a string"}), 400
+    
+    if not model_name:
+        return jsonify({"error": "Missing model name"}), 400
+    
+    target_raw = data.get("optimization_target", "balanced")
+    try:
+        optimization_target = str(target_raw).lower()
+    except Exception:
+        return jsonify({"error": "Optimization target must be a string"}), 400
+    
+    if optimization_target not in ("balanced", "throughput", "latency"):
+        return jsonify({"error": "Invalid optimization_target"}), 400
+    
+    current_index = data.get("current_index", -1)
+    if not isinstance(current_index, int):
+        return jsonify({"error": "current_index must be an integer"}), 400
+    
+    baseline_index = data.get("baseline_index")
+    if baseline_index is not None and not isinstance(baseline_index, int):
+        return jsonify({"error": "baseline_index must be an integer"}), 400
+    
+    models = get_models()
+    model_info = models.get(model_name)
+    
+    if not model_info:
+        return jsonify({"error": f"Unknown model '{model_name}'"}), 404
+    
+    model_path_str = model_info.get("model_path", "")
+    if not model_path_str:
+        return jsonify({"error": f"Model '{model_name}' has no associated file path"}), 400
+    
+    try:
+        from webapp.config import resolve_model_path
+        model_path = resolve_model_path(model_path_str)
+        if not model_path.exists():
+            return jsonify({"error": f"Model file not found: {model_path}"}), 404
+    except Exception as e:
+        log.exception(f"Failed to resolve model path for '{model_name}'")
+        return jsonify({"error": f"Failed to resolve model path: {e}"}), 500
+    
+    try:
+        hardware_info = get_hardware_info()
+        optimizer = BenchmarkOptimizer(config.BENCHMARK_CACHE_DIR)
+        
+        comparison = optimizer.compare_benchmark_runs(
+            str(model_path), hardware_info, optimization_target,
+            current_index=current_index, baseline_index=baseline_index
+        )
+        
+        if comparison is None:
+            return jsonify({
+                "error": "Not enough historical runs to compare",
+                "model": model_name,
+            }), 404
+        
+        return jsonify(comparison)
+        
+    except Exception as e:
+        log.exception(f"Failed to compare benchmark runs for '{model_name}'")
+        return jsonify({"error": f"Comparison failed: {str(e)}"}), 500
+
+
+@system_bp.route("/api/benchmark-history/trend", methods=["POST"])
+def api_benchmark_history_trend():
+    """
+    Get trend data for charting (last N runs).
+    
+    Request body:
+        {
+            "model": "string",
+            "optimization_target": "balanced"|"throughput"|"latency",
+            "metric": "throughput"|"latency" (optional, default: "throughput"),
+            "max_runs": int (optional, default: 10)
+        }
+    """
+    from flask import request
+    
+    data = request.get_json(force=True) or {}
+    
+    model_name_raw = data.get("model")
+    if model_name_raw is None:
+        return jsonify({"error": "Missing model name"}), 400
+    try:
+        model_name = str(model_name_raw).strip()
+    except Exception:
+        return jsonify({"error": "Model name must be a string"}), 400
+    
+    if not model_name:
+        return jsonify({"error": "Missing model name"}), 400
+    
+    target_raw = data.get("optimization_target", "balanced")
+    try:
+        optimization_target = str(target_raw).lower()
+    except Exception:
+        return jsonify({"error": "Optimization target must be a string"}), 400
+    
+    if optimization_target not in ("balanced", "throughput", "latency"):
+        return jsonify({"error": "Invalid optimization_target"}), 400
+    
+    metric = data.get("metric", "throughput")
+    if metric not in ("throughput", "latency"):
+        return jsonify({"error": "Invalid metric"}), 400
+    
+    max_runs = data.get("max_runs", 10)
+    if not isinstance(max_runs, int) or max_runs < 1 or max_runs > 100:
+        return jsonify({"error": "max_runs must be an integer between 1 and 100"}), 400
+    
+    models = get_models()
+    model_info = models.get(model_name)
+    
+    if not model_info:
+        return jsonify({"error": f"Unknown model '{model_name}'"}), 404
+    
+    model_path_str = model_info.get("model_path", "")
+    if not model_path_str:
+        return jsonify({"error": f"Model '{model_name}' has no associated file path"}), 400
+    
+    try:
+        from webapp.config import resolve_model_path
+        model_path = resolve_model_path(model_path_str)
+        if not model_path.exists():
+            return jsonify({"error": f"Model file not found: {model_path}"}), 404
+    except Exception as e:
+        log.exception(f"Failed to resolve model path for '{model_name}'")
+        return jsonify({"error": f"Failed to resolve model path: {e}"}), 500
+    
+    try:
+        hardware_info = get_hardware_info()
+        optimizer = BenchmarkOptimizer(config.BENCHMARK_CACHE_DIR)
+        
+        trend_data = optimizer.get_trend_data(
+            str(model_path), hardware_info, optimization_target,
+            metric=metric, max_runs=max_runs
+        )
+        
+        return jsonify({
+            "model": model_name,
+            "optimization_target": optimization_target,
+            "metric": metric,
+            "trend": trend_data,
+        })
+        
+    except Exception as e:
+        log.exception(f"Failed to get trend data for '{model_name}'")
+        return jsonify({"error": f"Trend data failed: {str(e)}"}), 500
+
+
+@system_bp.route("/api/benchmark-history/export", methods=["POST"])
+def api_benchmark_history_export():
+    """
+    Export benchmark history as CSV.
+    
+    Request body:
+        {
+            "model": "string",
+            "optimization_target": "balanced"|"throughput"|"latency" (optional, default: "balanced")
+        }
+    
+    Response: CSV file download
+    """
+    from flask import request, Response
+    
+    data = request.get_json(force=True) or {}
+    
+    model_name_raw = data.get("model")
+    if model_name_raw is None:
+        return jsonify({"error": "Missing model name"}), 400
+    try:
+        model_name = str(model_name_raw).strip()
+    except Exception:
+        return jsonify({"error": "Model name must be a string"}), 400
+    
+    if not model_name:
+        return jsonify({"error": "Missing model name"}), 400
+    
+    target_raw = data.get("optimization_target", "balanced")
+    try:
+        optimization_target = str(target_raw).lower()
+    except Exception:
+        return jsonify({"error": "Optimization target must be a string"}), 400
+    
+    if optimization_target not in ("balanced", "throughput", "latency"):
+        return jsonify({"error": "Invalid optimization_target"}), 400
+    
+    models = get_models()
+    model_info = models.get(model_name)
+    
+    if not model_info:
+        return jsonify({"error": f"Unknown model '{model_name}'"}), 404
+    
+    model_path_str = model_info.get("model_path", "")
+    if not model_path_str:
+        return jsonify({"error": f"Model '{model_name}' has no associated file path"}), 400
+    
+    try:
+        from webapp.config import resolve_model_path
+        model_path = resolve_model_path(model_path_str)
+        if not model_path.exists():
+            return jsonify({"error": f"Model file not found: {model_path}"}), 404
+    except Exception as e:
+        log.exception(f"Failed to resolve model path for '{model_name}'")
+        return jsonify({"error": f"Failed to resolve model path: {e}"}), 500
+    
+    try:
+        hardware_info = get_hardware_info()
+        optimizer = BenchmarkOptimizer(config.BENCHMARK_CACHE_DIR)
+        
+        history_data = optimizer.get_benchmark_history(str(model_path), hardware_info, optimization_target)
+        
+        if history_data is None or "history" not in history_data:
+            return jsonify({"error": "No benchmark history found"}), 404
+        
+        history = history_data["history"]
+        
+        # Build CSV
+        import io
+        output = io.StringIO()
+        
+        # Headers
+        headers = [
+            "Run Index", "Timestamp", "Date/Time", "Pinned",
+            "Optimization Target", "Best Throughput (tok/s)", "Best Latency (ms)",
+            "Total Configs", "Successful Configs", "Failed Configs",
+            "llama.cpp Version", "GPU Driver Version",
+            "CPU Count (Logical)", "Memory Total (GB)", "GPU VRAM Total (GB)",
+            "Has NVIDIA", "Has AMD", "Has Intel",
+            "Config (Key=Value)"
+        ]
+        output.write(",".join(headers) + "\n")
+        
+        for run_idx, run in enumerate(history):
+            timestamp = run.get("timestamp", 0)
+            from datetime import datetime
+            dt = datetime.fromtimestamp(timestamp).strftime("%Y-%m-%d %H:%M:%S")
+            
+            results = run.get("benchmark_results", [])
+            successful = [r for r in results if r.get("success", False) and r.get("tg_avg")]
+            
+            best_throughput = max(r["tg_avg"] for r in successful) if successful else "N/A"
+            best_latency = min(1000 / r["tg_avg"] for r in successful if r["tg_avg"] > 0) if successful else "N/A"
+            
+            hw = run.get("hardware_info", {})
+            
+            # Get optimal config
+            optimal = run.get("optimal_settings", {})
+            config_str = "; ".join(f"{k}={v}" for k, v in optimal.items())
+            
+            row = [
+                str(run_idx),
+                str(timestamp),
+                dt,
+                "Yes" if run.get("pinned", False) else "No",
+                run.get("optimization_target", "balanced"),
+                str(best_throughput) if best_throughput != "N/A" else "N/A",
+                str(round(best_latency, 1)) if best_latency != "N/A" else "N/A",
+                str(len(results)),
+                str(len(successful)),
+                str(len(results) - len(successful)),
+                run.get("llama_cpp_version", "N/A"),
+                run.get("gpu_driver_version", "N/A"),
+                str(hw.get("cpu_count_logical", "N/A")),
+                str(hw.get("memory_total_gb", "N/A")),
+                str(hw.get("total_gpu_vram_gb", "N/A")),
+                "Yes" if hw.get("has_nvidia_gpu") else "No",
+                "Yes" if hw.get("has_amd_gpu") else "No",
+                "Yes" if hw.get("has_intel_gpu") else "No",
+                config_str,
+            ]
+            
+            # Escape values
+            row = [f'"{v}"' if "," in str(v) or '"' in str(v) else str(v) for v in row]
+            output.write(",".join(row) + "\n")
+        
+        csv_content = output.getvalue()
+        output.close()
+        
+        filename = f"{model_name}_benchmark_history_{optimization_target}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv"
+        filename = filename.replace("/", "_").replace("\\", "_")
+        
+        return Response(
+            csv_content,
+            mimetype="text/csv",
+            headers={"Content-Disposition": f"attachment; filename={filename}"}
+        )
+        
+    except Exception as e:
+        log.exception(f"Failed to export benchmark history for '{model_name}'")
+        return jsonify({"error": f"Export failed: {str(e)}"}), 500
 
 
 @system_bp.route("/api/logs")

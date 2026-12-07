@@ -3840,17 +3840,21 @@ content.querySelectorAll('.panel-section h3').forEach(h3 => {
     const results = result.benchmark_results || [];
     const cacheKey = result.cache_key || "N/A";
     const optimalSettings = result.optimal_settings || {};
+    const history = result.history || [];
+    const hasHistory = history.length > 0;
+    const modelName = result.model;
+    const optimizationTarget = result.optimization_target || 'balanced';
 
-    // Filter successful results for statistics
+    // Filter successful results for statistics (current run)
     const successfulResults = results.filter(r => r.success && r.tg_avg != null);
     const failedResults = results.filter(r => !r.success);
 
-    // Calculate summary statistics
+    // Calculate summary statistics for current run
     const throughputValues = successfulResults.map(r => r.tg_avg).sort((a, b) => a - b);
     const bestThroughput = throughputValues.length > 0 ? throughputValues[throughputValues.length - 1] : 0;
     const worstThroughput = throughputValues.length > 0 ? throughputValues[0] : 0;
-    const meanThroughput = throughputValues.length > 0 
-      ? throughputValues.reduce((a, b) => a + b, 0) / throughputValues.length 
+    const meanThroughput = throughputValues.length > 0
+      ? throughputValues.reduce((a, b) => a + b, 0) / throughputValues.length
       : 0;
     const medianThroughput = throughputValues.length > 0
       ? throughputValues[Math.floor(throughputValues.length / 2)]
@@ -3905,190 +3909,275 @@ content.querySelectorAll('.panel-section h3').forEach(h3 => {
       return `<span class="relative-perf negative">${vsBest.toFixed(1)}% vs best</span>`;
     }
 
-    // Build results table grouped by ctx_size
-    let resultsHtml = '';
-    if (results.length > 0) {
-      // Summary stats panel
-      resultsHtml += `
-        <div class="benchmark-summary" style="margin-bottom: 1rem;">
-          <div class="benchmark-summary-item">
-            <span class="benchmark-summary-label">Configs Tested</span>
-            <span class="benchmark-summary-value">${results.length}</span>
-          </div>
-          <div class="benchmark-summary-item">
-            <span class="benchmark-summary-label">Successful</span>
-            <span class="benchmark-summary-value">${successfulResults.length}</span>
-          </div>
-          <div class="benchmark-summary-item">
-            <span class="benchmark-summary-label">Failed</span>
-            <span class="benchmark-summary-value" style="color: var(--red);">${failedResults.length}</span>
-          </div>
-          <div class="benchmark-summary-item">
-            <span class="benchmark-summary-label">Best Throughput</span>
-            <span class="benchmark-summary-value best">${bestThroughput.toFixed(1)} tok/s</span>
-          </div>
-          <div class="benchmark-summary-item">
-            <span class="benchmark-summary-label">Mean Throughput</span>
-            <span class="benchmark-summary-value">${meanThroughput.toFixed(1)} tok/s</span>
-          </div>
-          <div class="benchmark-summary-item">
-            <span class="benchmark-summary-label">Median Throughput</span>
-            <span class="benchmark-summary-value">${medianThroughput.toFixed(1)} tok/s</span>
-          </div>
-          <div class="benchmark-summary-item">
-            <span class="benchmark-summary-label">Std Dev</span>
-            <span class="benchmark-summary-value">${stdDevThroughput.toFixed(1)} tok/s</span>
-          </div>
-        </div>
-      `;
-
-      // Toolbar with actions
-      resultsHtml += `
-        <div class="benchmark-modal-toolbar" style="margin-bottom: 1rem;">
-          <button class="btn btn-primary" id="apply-best-settings-btn" title="Apply the best configuration to this model">
-            ✨ Apply Best Settings
-          </button>
-          <button class="btn btn-copy" id="copy-json-btn" title="Copy all results as JSON">
-            📋 Copy JSON
-          </button>
-          <button class="btn btn-copy" id="copy-csv-btn" title="Copy all results as CSV">
-            📊 Copy CSV
-          </button>
-          <button class="btn btn-secondary" id="toggle-all-groups-btn" title="Expand/collapse all context size groups">
-            📁 Toggle All Groups
-          </button>
-        </div>
-      `;
-
-      // Build grouped tables
-      sortedCtxSizes.forEach((ctxSize, groupIdx) => {
-        const groupResults = resultsByCtx[ctxSize];
-        const groupSuccessful = groupResults.filter(r => r.success && r.tg_avg != null);
-        const groupBest = groupSuccessful.length > 0 
-          ? Math.max(...groupSuccessful.map(r => r.tg_avg)) 
-          : 0;
-        const groupWorst = groupSuccessful.length > 0 
-          ? Math.min(...groupSuccessful.map(r => r.tg_avg)) 
-          : 0;
-
-        // Sort group results by throughput descending
-        groupResults.sort((a, b) => (b.tg_avg || 0) - (a.tg_avg || 0));
-
-        const groupId = `ctx-group-${ctxSize.replace(/[^a-zA-Z0-9]/g, '_')}`;
-        
+    // Build results table grouped by ctx_size (Current Results tab)
+    function buildCurrentResultsHtml() {
+      let resultsHtml = '';
+      if (results.length > 0) {
+        // Summary stats panel
         resultsHtml += `
-          <div class="ctx-group" id="${groupId}">
-            <div class="ctx-group-header" data-group="${groupId}-body">
-              <div>
-                <span class="ctx-group-title">Context Size: ${ctxSize}</span>
-                <span class="ctx-group-count"> (${groupResults.length} configs, ${groupSuccessful.length} successful)</span>
-                ${groupBest > 0 ? `<span class="best-config-badge">Best: ${groupBest.toFixed(1)} tok/s</span>` : ''}
-              </div>
-              <span class="expand-icon">▼</span>
+          <div class="benchmark-summary" style="margin-bottom: 1rem;">
+            <div class="benchmark-summary-item">
+              <span class="benchmark-summary-label">Configs Tested</span>
+              <span class="benchmark-summary-value">${results.length}</span>
             </div>
-            <div class="ctx-group-body" id="${groupId}-body">
-              <table class="benchmark-table">
-                <thead>
-                  <tr>
-                    <th data-sort="config">Config</th>
-                    <th data-sort="type">Type</th>
-                    <th data-sort="date">Date/Time</th>
-                    <th data-sort="target">Target</th>
-                    <th data-sort="throughput" class="sort-numeric">Tokens/s</th>
-                    <th data-sort="latency" class="sort-numeric">Latency (ms)</th>
-                    <th data-sort="sparkline">Trend</th>
-                    <th data-sort="status">Status</th>
-                  </tr>
-                </thead>
-                <tbody>
+            <div class="benchmark-summary-item">
+              <span class="benchmark-summary-label">Successful</span>
+              <span class="benchmark-summary-value">${successfulResults.length}</span>
+            </div>
+            <div class="benchmark-summary-item">
+              <span class="benchmark-summary-label">Failed</span>
+              <span class="benchmark-summary-value" style="color: var(--red);">${failedResults.length}</span>
+            </div>
+            <div class="benchmark-summary-item">
+              <span class="benchmark-summary-label">Best Throughput</span>
+              <span class="benchmark-summary-value best">${bestThroughput.toFixed(1)} tok/s</span>
+            </div>
+            <div class="benchmark-summary-item">
+              <span class="benchmark-summary-label">Mean Throughput</span>
+              <span class="benchmark-summary-value">${meanThroughput.toFixed(1)} tok/s</span>
+            </div>
+            <div class="benchmark-summary-item">
+              <span class="benchmark-summary-label">Median Throughput</span>
+              <span class="benchmark-summary-value">${medianThroughput.toFixed(1)} tok/s</span>
+            </div>
+            <div class="benchmark-summary-item">
+              <span class="benchmark-summary-label">Std Dev</span>
+              <span class="benchmark-summary-value">${stdDevThroughput.toFixed(1)} tok/s</span>
+            </div>
+          </div>
         `;
 
-        groupResults.forEach((r, idx) => {
-          const benchmarkParamKeys = new Set([
-            "n_gpu_layers", "gpu_layers", "batch_size", "ubatch_size", 
-            "threads", "threads_batch", "cache_type_k", "cache_type_v", 
-            "flash_attn", "ctx_size", "parallel", "numa", "numa_value",
-            "cpu_affinity", "cpu_strict", "spec_type", "spec_draft_n_max",
-            "cache_reuse", "cache_ram", "swa_full"
-          ]);
-          const filteredConfig = r.config ? Object.entries(r.config)
-            .filter(([k]) => benchmarkParamKeys.has(k))
-            .map(([k,v]) => `${k}=${v}`)
-            .join(', ') : 'N/A';
-          
-          let dateStr = 'N/A';
-          if (r.timestamp) {
-            const date = new Date(r.timestamp * 1000);
-            dateStr = date.toLocaleString();
-          }
-          
-          const testType = r.test_type || (r.optimization_target === 'current_config_test' ? 'custom' : 'automatic');
-          const typeBadge = testType === 'custom' 
-            ? '<span class="chip" style="background: var(--blue)20; color: var(--blue);">Custom</span>'
-            : '<span class="chip ok">Auto</span>';
-          
-          const target = r.optimization_target || result.optimization_target || 'balanced';
-          
-          const isBest = r.success && r.tg_avg === groupBest && groupBest > 0;
-          const rowClass = r.success ? (isBest ? 'best-row' : '') : 'failed';
-          
-          // Throughput cell with relative performance
-          let throughputCell = 'N/A';
-          let latencyCell = 'N/A';
-          let relativePerf = '';
-          if (r.success && r.tg_avg != null) {
-            throughputCell = r.tg_avg.toFixed(1);
-            latencyCell = (1000 / r.tg_avg).toFixed(1);
-            relativePerf = getRelativePerf(r.tg_avg, worstThroughput, bestThroughput);
-          }
-          
-          const throughputCellClass = r.success ? getCellClass(r.tg_avg, bestThroughput, worstThroughput, true) : '';
-          // For latency (lower is better), bestThroughput gives lowest latency, worstThroughput gives highest.
-          // getCellClass normalization requires best > worst; for higherIsBetter=false, best=upper bound (highest latency), worst=lower bound (lowest latency).
-          const latencyCellClass = r.success ? getCellClass(1000/r.tg_avg, 1000/worstThroughput, 1000/bestThroughput, false) : '';
+        // Toolbar with actions
+        resultsHtml += `
+          <div class="benchmark-modal-toolbar" style="margin-bottom: 1rem;">
+            <button class="btn btn-primary" id="apply-best-settings-btn" title="Apply the best configuration to this model">
+              ✨ Apply Best Settings
+            </button>
+            <button class="btn btn-copy" id="copy-json-btn" title="Copy all results as JSON">
+              📋 Copy JSON
+            </button>
+            <button class="btn btn-copy" id="copy-csv-btn" title="Copy all results as CSV">
+              📊 Copy CSV
+            </button>
+            <button class="btn btn-secondary" id="toggle-all-groups-btn" title="Expand/collapse all context size groups">
+              📁 Toggle All Groups
+            </button>
+          </div>
+        `;
 
-          // Sparkline canvas (will be drawn after DOM insertion)
-          const sparklineId = `sparkline-${groupId}-${idx}`;
+        // Build grouped tables
+        sortedCtxSizes.forEach((ctxSize, groupIdx) => {
+          const groupResults = resultsByCtx[ctxSize];
+          const groupSuccessful = groupResults.filter(r => r.success && r.tg_avg != null);
+          const groupBest = groupSuccessful.length > 0
+            ? Math.max(...groupSuccessful.map(r => r.tg_avg))
+            : 0;
+          const groupWorst = groupSuccessful.length > 0
+            ? Math.min(...groupSuccessful.map(r => r.tg_avg))
+            : 0;
 
-          // Error tooltip for failed configs
-          let statusCell = r.success 
-            ? '<span style="color: var(--green);">✓</span>' 
-            : `<span class="error-tooltip" data-error="${he(r.error || 'Unknown error')}" style="color: var(--red);">✗</span>`;
+          // Sort group results by throughput descending
+          groupResults.sort((a, b) => (b.tg_avg || 0) - (a.tg_avg || 0));
+
+          const groupId = `ctx-group-${ctxSize.replace(/[^a-zA-Z0-9]/g, '_')}`;
+          
+          resultsHtml += `
+            <div class="ctx-group" id="${groupId}">
+              <div class="ctx-group-header" data-group="${groupId}-body">
+                <div>
+                  <span class="ctx-group-title">Context Size: ${ctxSize}</span>
+                  <span class="ctx-group-count"> (${groupResults.length} configs, ${groupSuccessful.length} successful)</span>
+                  ${groupBest > 0 ? `<span class="best-config-badge">Best: ${groupBest.toFixed(1)} tok/s</span>` : ''}
+                </div>
+                <span class="expand-icon">▼</span>
+              </div>
+              <div class="ctx-group-body" id="${groupId}-body">
+                <table class="benchmark-table">
+                  <thead>
+                    <tr>
+                      <th data-sort="config">Config</th>
+                      <th data-sort="type">Type</th>
+                      <th data-sort="date">Date/Time</th>
+                      <th data-sort="target">Target</th>
+                      <th data-sort="throughput" class="sort-numeric">Tokens/s</th>
+                      <th data-sort="latency" class="sort-numeric">Latency (ms)</th>
+                      <th data-sort="sparkline">Trend</th>
+                      <th data-sort="status">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+          `;
+
+          groupResults.forEach((r, idx) => {
+            const benchmarkParamKeys = new Set([
+              "n_gpu_layers", "gpu_layers", "batch_size", "ubatch_size", 
+              "threads", "threads_batch", "cache_type_k", "cache_type_v", 
+              "flash_attn", "ctx_size", "parallel", "numa", "numa_value",
+              "cpu_affinity", "cpu_strict", "spec_type", "spec_draft_n_max",
+              "cache_reuse", "cache_ram", "swa_full"
+            ]);
+            const filteredConfig = r.config ? Object.entries(r.config)
+              .filter(([k]) => benchmarkParamKeys.has(k))
+              .map(([k,v]) => `${k}=${v}`)
+              .join(', ') : 'N/A';
+            
+            let dateStr = 'N/A';
+            if (r.timestamp) {
+              const date = new Date(r.timestamp * 1000);
+              dateStr = date.toLocaleString();
+            }
+            
+            const testType = r.test_type || (r.optimization_target === 'current_config_test' ? 'custom' : 'automatic');
+            const typeBadge = testType === 'custom' 
+              ? '<span class="chip" style="background: var(--blue)20; color: var(--blue);">Custom</span>'
+              : '<span class="chip ok">Auto</span>';
+            
+            const target = r.optimization_target || result.optimization_target || 'balanced';
+            
+            const isBest = r.success && r.tg_avg === groupBest && groupBest > 0;
+            const rowClass = r.success ? (isBest ? 'best-row' : '') : 'failed';
+            
+            // Throughput cell with relative performance
+            let throughputCell = 'N/A';
+            let latencyCell = 'N/A';
+            let relativePerf = '';
+            if (r.success && r.tg_avg != null) {
+              throughputCell = r.tg_avg.toFixed(1);
+              latencyCell = (1000 / r.tg_avg).toFixed(1);
+              relativePerf = getRelativePerf(r.tg_avg, worstThroughput, bestThroughput);
+            }
+            
+            const throughputCellClass = r.success ? getCellClass(r.tg_avg, bestThroughput, worstThroughput, true) : '';
+            const latencyCellClass = r.success ? getCellClass(1000/r.tg_avg, 1000/worstThroughput, 1000/bestThroughput, false) : '';
+
+            const sparklineId = `sparkline-${groupId}-${idx}`;
+
+            let statusCell = r.success 
+              ? '<span style="color: var(--green);">✓</span>' 
+              : `<span class="error-tooltip" data-error="${he(r.error || 'Unknown error')}" style="color: var(--red);">✗</span>`;
+
+            resultsHtml += `
+              <tr class="${rowClass}" data-config='${he(JSON.stringify(r.config || {}))}'>
+                <td style="font-family: monospace; font-size: 0.7rem;">${filteredConfig}</td>
+                <td style="text-align: center;">${typeBadge}</td>
+                <td style="text-align: center; font-size: 0.7rem;">${dateStr}</td>
+                <td style="text-align: center; text-transform: capitalize;">${target}</td>
+                <td class="${throughputCellClass}" style="text-align: right;">${throughputCell}${relativePerf}</td>
+                <td class="${latencyCellClass}" style="text-align: right;">${latencyCell}</td>
+                <td class="sparkline-cell"><canvas id="${sparklineId}" class="sparkline-canvas" width="150" height="24"></canvas></td>
+                <td style="text-align: center;">${statusCell}</td>
+              </tr>
+            `;
+          });
 
           resultsHtml += `
-            <tr class="${rowClass}" data-config='${he(JSON.stringify(r.config || {}))}'>
-              <td style="font-family: monospace; font-size: 0.7rem;">${filteredConfig}</td>
-              <td style="text-align: center;">${typeBadge}</td>
-              <td style="text-align: center; font-size: 0.7rem;">${dateStr}</td>
-              <td style="text-align: center; text-transform: capitalize;">${target}</td>
-              <td class="${throughputCellClass}" style="text-align: right;">${throughputCell}${relativePerf}</td>
-              <td class="${latencyCellClass}" style="text-align: right;">${latencyCell}</td>
-              <td class="sparkline-cell"><canvas id="${sparklineId}" class="sparkline-canvas" width="150" height="24"></canvas></td>
-              <td style="text-align: center;">${statusCell}</td>
-            </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
           `;
         });
+      } else {
+        resultsHtml = '<p style="color: var(--muted); text-align: center; padding: 2rem;">No benchmark results available</p>';
+      }
+      return resultsHtml;
+    }
 
-        resultsHtml += `
-                </tbody>
-              </table>
+    // Build History tab HTML
+    function buildHistoryHtml() {
+      if (!hasHistory) {
+        return '<p style="color: var(--muted); text-align: center; padding: 2rem;">No historical benchmark runs available</p>';
+      }
+      
+      let html = `
+        <div class="history-toolbar" style="margin-bottom: 1rem; display: flex; gap: 0.5rem; flex-wrap: wrap;">
+          <button class="btn btn-secondary" id="export-history-btn" title="Export all history as CSV">
+            📥 Export History CSV
+          </button>
+          <button class="btn btn-secondary" id="refresh-history-btn" title="Refresh history from server">
+            🔄 Refresh
+          </button>
+        </div>
+        <div id="trend-chart-container" style="margin-bottom: 1.5rem;">
+          <h4 style="margin-bottom: 0.5rem;">Throughput Trend (Last 10 Runs)</h4>
+          <canvas id="trend-chart" width="800" height="200" style="max-width: 100%; background: var(--surface2); border-radius: 4px;"></canvas>
+        </div>
+        <div style="margin-bottom: 1rem;">
+          <strong>Historical Runs (${history.length} total):</strong>
+        </div>
+        <div class="history-runs-list" style="max-height: 400px; overflow-y: auto;">
+      `;
+      
+      // Sort history by timestamp (newest first for display)
+      const sortedHistory = [...history].map((run, idx) => ({...run, originalIndex: idx}))
+        .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+      
+      sortedHistory.forEach((run, displayIdx) => {
+        const timestamp = run.timestamp || 0;
+        const date = new Date(timestamp * 1000);
+        const dateStr = date.toLocaleString();
+        
+        const runResults = run.benchmark_results || [];
+        const successful = runResults.filter(r => r.success && r.tg_avg);
+        const bestTp = successful.length > 0 ? Math.max(...successful.map(r => r.tg_avg)) : 0;
+        
+        const hw = run.hardware_info || {};
+        const llamaVersion = run.llama_cpp_version || 'Unknown';
+        const gpuDriver = run.gpu_driver_version || 'Unknown';
+        const isPinned = run.pinned === true;
+        
+        html += `
+          <div class="history-run-item" style="border: 1px solid var(--surface3); border-radius: 4px; padding: 0.75rem; margin-bottom: 0.5rem; display: flex; gap: 1rem; align-items: center; flex-wrap: wrap; ${isPinned ? 'border-color: var(--blue); background: var(--blue)10;' : ''}">
+            <div style="flex: 1; min-width: 200px;">
+              <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+                <strong>Run #${run.originalIndex} (${dateStr})</strong>
+                ${isPinned ? '<span class="chip" style="background: var(--blue)20; color: var(--blue);">📌 Pinned</span>' : ''}
+                <span class="chip ok">${successful.length}/${runResults.length} OK</span>
+                <span style="color: var(--green); font-weight: bold;">${bestTp.toFixed(1)} tok/s</span>
+              </div>
+              <div style="font-size: 0.75rem; color: var(--text2); margin-top: 0.25rem;">
+                Target: ${run.optimization_target || 'balanced'} | llama.cpp: ${llamaVersion} | GPU Driver: ${gpuDriver}
+              </div>
+            </div>
+            <div style="display: flex; gap: 0.25rem; flex-wrap: wrap;">
+              <button class="btn btn-secondary btn-sm compare-run-btn" data-run-index="${run.originalIndex}" title="Compare with this run">
+                📊 Compare
+              </button>
+              <button class="btn btn-secondary btn-sm pin-run-btn" data-run-index="${run.originalIndex}" data-pinned="${isPinned}" title="${isPinned ? 'Unpin' : 'Pin'} this run">
+                ${isPinned ? '📌 Unpin' : '📌 Pin'}
+              </button>
             </div>
           </div>
         `;
       });
-    } else {
-      resultsHtml = '<p style="color: var(--muted); text-align: center; padding: 2rem;">No benchmark results available</p>';
+      
+      html += `
+        </div>
+      `;
+      return html;
     }
 
+    // Build Comparison tab HTML (initially empty, populated on demand)
+    function buildComparisonHtml() {
+      return `
+        <div id="comparison-content">
+          <p style="color: var(--muted); text-align: center; padding: 2rem;">
+            Select a run from the History tab to compare, or click "Compare" on a historical run.
+          </p>
+        </div>
+      `;
+    }
+
+    // Build the modal with tabs
     modal.innerHTML = `
       <div class="benchmark-modal" style="max-width: 1200px; max-height: 90vh; overflow: auto; width: 95%;">
         <div class="benchmark-modal-header">
-          <h2>Benchmark Results: ${result.model}</h2>
+          <h2>Benchmark Results: ${modelName}</h2>
           <button class="benchmark-modal-close" id="close-benchmark-modal" aria-label="Close">&times;</button>
         </div>
         <div style="margin-bottom: 1rem; padding: 0.75rem; background: var(--surface2); border-radius: 4px; font-size: 0.85rem;">
-          <strong>Model:</strong> ${result.model} | 
-          <strong>Target:</strong> ${result.optimization_target} | 
+          <strong>Model:</strong> ${modelName} | 
+          <strong>Target:</strong> ${optimizationTarget} | 
           <strong>Duration:</strong> ${result.duration_sec}s | 
           <strong>Cached:</strong> ${result.cached ? 'Yes' : 'No'}
           ${result.fallback_reason ? `<br><strong style="color: var(--orange);">Fallback: ${result.fallback_reason}</strong>` : ''}
@@ -4101,10 +4190,38 @@ content.querySelectorAll('.panel-section h3').forEach(h3 => {
           <strong>Optimal Settings Applied:</strong>
           <pre style="background: var(--surface2); padding: 0.75rem; border-radius: 4px; font-size: 0.75rem; overflow: auto; max-height: 200px; margin-top: 0.5rem;">${JSON.stringify(optimalSettings, null, 2)}</pre>
         </div>
-        <div>
-          <strong>All Benchmark Results (${results.length} configurations tested):</strong>
-          ${resultsHtml}
+        
+        <!-- Tabs -->
+        <div class="benchmark-tabs" style="display: flex; border-bottom: 1px solid var(--surface3); margin-bottom: 1rem;">
+          <button class="benchmark-tab-btn active" data-tab="current" style="padding: 0.5rem 1rem; background: none; border: none; border-bottom: 2px solid var(--blue); color: var(--blue); font-weight: 600; cursor: pointer;">
+            📊 Current Results
+          </button>
+          ${hasHistory ? `
+          <button class="benchmark-tab-btn" data-tab="history" style="padding: 0.5rem 1rem; background: none; border: none; border-bottom: 2px solid transparent; color: var(--text2); cursor: pointer;">
+            📈 History (${history.length} runs)
+          </button>
+          <button class="benchmark-tab-btn" data-tab="comparison" style="padding: 0.5rem 1rem; background: none; border: none; border-bottom: 2px solid transparent; color: var(--text2); cursor: pointer;">
+            ⚖️ Compare
+          </button>
+          ` : ''}
         </div>
+        
+        <div id="tab-current" class="benchmark-tab-panel">
+          <div>
+            <strong>All Benchmark Results (${results.length} configurations tested):</strong>
+            ${buildCurrentResultsHtml()}
+          </div>
+        </div>
+        
+        ${hasHistory ? `
+        <div id="tab-history" class="benchmark-tab-panel" style="display: none;">
+          ${buildHistoryHtml()}
+        </div>
+        
+        <div id="tab-comparison" class="benchmark-tab-panel" style="display: none;">
+          ${buildComparisonHtml()}
+        </div>
+        ` : ''}
       </div>
     `;
 
@@ -4122,7 +4239,11 @@ content.querySelectorAll('.panel-section h3').forEach(h3 => {
       sparklineData,
       resultsByCtx,
       sortedCtxSizes,
-      optimalSettings
+      optimalSettings,
+      history,
+      modelName,
+      optimizationTarget,
+      hasHistory
     });
   }
 
@@ -4130,7 +4251,8 @@ content.querySelectorAll('.panel-section h3').forEach(h3 => {
   function initializeBenchmarkModal(modal, result, data) {
     const { successfulResults, failedResults, bestThroughput, worstThroughput, 
       meanThroughput, medianThroughput, stdDevThroughput, sparklineData,
-      resultsByCtx, sortedCtxSizes, optimalSettings } = data;
+      resultsByCtx, sortedCtxSizes, optimalSettings,
+      history, modelName, optimizationTarget, hasHistory } = data;
 
     // Restore persisted modal position/size (modal is now in DOM)
     const persistedState = JSON.parse(localStorage.getItem('benchmarkModalState') || '{}');
@@ -4165,7 +4287,7 @@ content.querySelectorAll('.panel-section h3').forEach(h3 => {
     const escHandler = (e) => { if (e.key === "Escape") { closeModal(); document.removeEventListener("keydown", escHandler); }};
     document.addEventListener("keydown", escHandler);
 
-    // Draw sparklines
+    // Draw sparklines (for current results tab)
     drawSparklines(modal, sparklineData, bestThroughput, worstThroughput);
 
     // Sortable table headers
@@ -4197,6 +4319,841 @@ content.querySelectorAll('.panel-section h3').forEach(h3 => {
     if (toggleBtn) {
       toggleBtn.onclick = () => toggleAllGroups(modal);
     }
+
+    // ===== NEW: Tab switching logic =====
+    if (hasHistory) {
+      const tabButtons = modal.querySelectorAll('.benchmark-tab-btn');
+      const tabPanels = modal.querySelectorAll('.benchmark-tab-panel');
+      
+      tabButtons.forEach(btn => {
+        btn.onclick = () => {
+          const tabName = btn.dataset.tab;
+          
+          // Update button states
+          tabButtons.forEach(b => {
+            b.classList.remove('active');
+            b.style.borderBottomColor = 'transparent';
+            b.style.color = 'var(--text2)';
+          });
+          btn.classList.add('active');
+          btn.style.borderBottomColor = 'var(--blue)';
+          btn.style.color = 'var(--blue)';
+          
+          // Show/hide panels
+          tabPanels.forEach(panel => {
+            panel.style.display = panel.id === `tab-${tabName}` ? 'block' : 'none';
+          });
+          
+          // Initialize tab-specific content
+          if (tabName === 'history') {
+            initializeHistoryTab(modal, history, modelName, optimizationTarget);
+          } else if (tabName === 'comparison') {
+            // Comparison tab initialized on demand when user clicks Compare
+          }
+        };
+      });
+      
+      // Initialize history tab if it's the default (not needed, but keep for completeness)
+      // initializeHistoryTab(modal, history, modelName, optimizationTarget);
+    }
+
+    // ===== NEW: Trend chart drawing =====
+    if (hasHistory) {
+      drawTrendChart(modal, history);
+    }
+  }
+  
+  // ===== NEW: History tab initialization =====
+  function initializeHistoryTab(modal, history, modelName, optimizationTarget) {
+    const container = modal.querySelector('#tab-history');
+    if (!container || container.dataset.initialized === 'true') return;
+    container.dataset.initialized = 'true';
+    
+    // Pin/Unpin buttons
+    container.querySelectorAll('.pin-run-btn').forEach(btn => {
+      btn.onclick = async () => {
+        const runIndex = parseInt(btn.dataset.runIndex, 10);
+        const currentlyPinned = btn.dataset.pinned === 'true';
+        const newPinned = !currentlyPinned;
+        
+        btn.disabled = true;
+        btn.textContent = newPinned ? '📌 Pinning...' : '📌 Unpinning...';
+        
+        try {
+          const resp = await fetch('/api/benchmark-history/pin', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              model: modelName,
+              optimization_target: optimizationTarget,
+              run_index: runIndex,
+              pinned: newPinned
+            })
+          });
+          
+          const data = await resp.json();
+          
+          if (data.success) {
+            btn.dataset.pinned = newPinned;
+            btn.textContent = newPinned ? '📌 Unpin' : '📌 Pin';
+            
+            // Update the run item styling
+            const runItem = btn.closest('.history-run-item');
+            if (runItem) {
+              if (newPinned) {
+                runItem.style.borderColor = 'var(--blue)';
+                runItem.style.background = 'var(--blue)10';
+                runItem.querySelector('.chip[style*="blue"]').style.display = 'inline-block';
+              } else {
+                runItem.style.borderColor = 'var(--surface3)';
+                runItem.style.background = '';
+                const pinChip = runItem.querySelector('.chip[style*="blue"]');
+                if (pinChip) pinChip.style.display = 'none';
+              }
+            }
+            
+            // Refresh trend chart
+            // Re-fetch history to get updated pinned status
+            const historyResp = await fetch('/api/benchmark-history', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ model: modelName })
+            });
+            const historyData = await historyResp.json();
+            if (historyData.history) {
+              drawTrendChart(modal, historyData.history);
+            }
+          } else {
+            alert(`Failed to ${newPinned ? 'pin' : 'unpin'} run: ${data.error}`);
+            btn.textContent = currentlyPinned ? '📌 Unpin' : '📌 Pin';
+          }
+        } catch (err) {
+          console.error('Pin/unpin failed:', err);
+          alert(`Error: ${err.message}`);
+          btn.textContent = currentlyPinned ? '📌 Unpin' : '📌 Pin';
+        } finally {
+          btn.disabled = false;
+        }
+      };
+    });
+    
+    // Compare buttons
+    container.querySelectorAll('.compare-run-btn').forEach(btn => {
+      btn.onclick = async () => {
+        const baselineIndex = parseInt(btn.dataset.runIndex, 10);
+        
+        btn.disabled = true;
+        btn.textContent = '⚖️ Comparing...';
+        
+        try {
+          const resp = await fetch('/api/benchmark-history/compare', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              model: modelName,
+              optimization_target: optimizationTarget,
+              current_index: -1,  // Latest run
+              baseline_index: baselineIndex
+            })
+          });
+          
+          const comparison = await resp.json();
+          
+          if (comparison.error) {
+            alert(`Comparison failed: ${comparison.error}`);
+            btn.textContent = '📊 Compare';
+            btn.disabled = false;
+            return;
+          }
+          
+          // Switch to comparison tab and show results
+          const tabButtons = modal.querySelectorAll('.benchmark-tab-btn');
+          const tabPanels = modal.querySelectorAll('.benchmark-tab-panel');
+          
+          tabButtons.forEach(b => {
+            b.classList.remove('active');
+            b.style.borderBottomColor = 'transparent';
+            b.style.color = 'var(--text2)';
+          });
+          const compareBtn = modal.querySelector('.benchmark-tab-btn[data-tab="comparison"]');
+          if (compareBtn) {
+            compareBtn.classList.add('active');
+            compareBtn.style.borderBottomColor = 'var(--blue)';
+            compareBtn.style.color = 'var(--blue)';
+          }
+          
+          tabPanels.forEach(panel => {
+            panel.style.display = panel.id === 'tab-comparison' ? 'block' : 'none';
+          });
+          
+          // Render comparison
+          renderComparisonView(modal, comparison, history);
+          
+        } catch (err) {
+          console.error('Comparison failed:', err);
+          alert(`Error: ${err.message}`);
+        } finally {
+          btn.disabled = false;
+          btn.textContent = '📊 Compare';
+        }
+      };
+    });
+    
+    // Export history button
+    const exportBtn = container.querySelector('#export-history-btn');
+    if (exportBtn) {
+      exportBtn.onclick = async () => {
+        const originalText = exportBtn.textContent;
+        exportBtn.disabled = true;
+        exportBtn.textContent = '📥 Exporting...';
+        
+        try {
+          const resp = await fetch('/api/benchmark-history/export', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              model: modelName,
+              optimization_target: optimizationTarget
+            })
+          });
+          
+          if (!resp.ok) {
+            const err = await resp.json();
+            throw new Error(err.error || 'Export failed');
+          }
+          
+          const blob = await resp.blob();
+          const url = window.URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          const filename = `${modelName}_benchmark_history_${optimizationTarget}_${new Date().toISOString().slice(0,19).replace(/:/g,'-')}.csv`.replace(/\//g, '_');
+          a.download = filename;
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+          window.URL.revokeObjectURL(url);
+          
+        } catch (err) {
+          console.error('Export failed:', err);
+          alert(`Export failed: ${err.message}`);
+        } finally {
+          exportBtn.disabled = false;
+          exportBtn.textContent = originalText;
+        }
+      };
+    }
+    
+    // Refresh history button
+    const refreshBtn = container.querySelector('#refresh-history-btn');
+    if (refreshBtn) {
+      refreshBtn.onclick = async () => {
+        const originalText = refreshBtn.textContent;
+        refreshBtn.disabled = true;
+        refreshBtn.textContent = '🔄 Refreshing...';
+        
+        try {
+          const resp = await fetch('/api/benchmark-history', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ model: modelName })
+          });
+          
+          const data = await resp.json();
+          
+          if (data.history) {
+            // Rebuild history tab
+            const historyContainer = modal.querySelector('.history-runs-list');
+            if (historyContainer) {
+              historyContainer.innerHTML = buildHistoryRunsHtml(data.history);
+              // Re-attach event handlers
+              initializeHistoryTab(modal, data.history, modelName, optimizationTarget);
+            }
+            
+            // Refresh trend chart
+            drawTrendChart(modal, data.history);
+            
+            // Update history count in tab button
+            const historyTabBtn = modal.querySelector('.benchmark-tab-btn[data-tab="history"]');
+            if (historyTabBtn) {
+              historyTabBtn.textContent = `📈 History (${data.history.length} runs)`;
+            }
+          }
+        } catch (err) {
+          console.error('Refresh failed:', err);
+          alert(`Error: ${err.message}`);
+        } finally {
+          refreshBtn.disabled = false;
+          refreshBtn.textContent = originalText;
+        }
+      };
+    }
+  }
+  
+  // ===== NEW: Build history runs HTML (for refresh) =====
+  function buildHistoryRunsHtml(history) {
+    if (!history || history.length === 0) {
+      return '<p style="color: var(--muted); text-align: center; padding: 2rem;">No historical benchmark runs available</p>';
+    }
+    
+    let html = '';
+    const sortedHistory = [...history].map((run, idx) => ({...run, originalIndex: idx}))
+      .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+    
+    sortedHistory.forEach((run) => {
+      const timestamp = run.timestamp || 0;
+      const date = new Date(timestamp * 1000);
+      const dateStr = date.toLocaleString();
+      
+      const runResults = run.benchmark_results || [];
+      const successful = runResults.filter(r => r.success && r.tg_avg);
+      const bestTp = successful.length > 0 ? Math.max(...successful.map(r => r.tg_avg)) : 0;
+      
+      const hw = run.hardware_info || {};
+      const llamaVersion = run.llama_cpp_version || 'Unknown';
+      const gpuDriver = run.gpu_driver_version || 'Unknown';
+      const isPinned = run.pinned === true;
+      
+      html += `
+        <div class="history-run-item" style="border: 1px solid var(--surface3); border-radius: 4px; padding: 0.75rem; margin-bottom: 0.5rem; display: flex; gap: 1rem; align-items: center; flex-wrap: wrap; ${isPinned ? 'border-color: var(--blue); background: var(--blue)10;' : ''}">
+          <div style="flex: 1; min-width: 200px;">
+            <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+              <strong>Run #${run.originalIndex} (${dateStr})</strong>
+              ${isPinned ? '<span class="chip" style="background: var(--blue)20; color: var(--blue);">📌 Pinned</span>' : ''}
+              <span class="chip ok">${successful.length}/${runResults.length} OK</span>
+              <span style="color: var(--green); font-weight: bold;">${bestTp.toFixed(1)} tok/s</span>
+            </div>
+            <div style="font-size: 0.75rem; color: var(--text2); margin-top: 0.25rem;">
+              Target: ${run.optimization_target || 'balanced'} | llama.cpp: ${llamaVersion} | GPU Driver: ${gpuDriver}
+            </div>
+          </div>
+          <div style="display: flex; gap: 0.25rem; flex-wrap: wrap;">
+            <button class="btn btn-secondary btn-sm compare-run-btn" data-run-index="${run.originalIndex}" title="Compare with this run">
+              📊 Compare
+            </button>
+            <button class="btn btn-secondary btn-sm pin-run-btn" data-run-index="${run.originalIndex}" data-pinned="${isPinned}" title="${isPinned ? 'Unpin' : 'Pin'} this run">
+              ${isPinned ? '📌 Unpin' : '📌 Pin'}
+            </button>
+          </div>
+        </div>
+      `;
+    });
+    
+    return html;
+  }
+  
+  // ===== NEW: Draw trend chart =====
+  function drawTrendChart(modal, history) {
+    const canvas = modal.querySelector('#trend-chart');
+    if (!canvas) return;
+    
+    // Sort history by timestamp (oldest first for chart)
+    const sortedHistory = [...history].sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
+    
+    // Get best throughput for each run
+    const chartData = sortedHistory.map((run, idx) => {
+      const results = run.benchmark_results || [];
+      const successful = results.filter(r => r.success && r.tg_avg);
+      const bestTp = successful.length > 0 ? Math.max(...successful.map(r => r.tg_avg)) : 0;
+      const timestamp = run.timestamp || 0;
+      const date = new Date(timestamp * 1000);
+      const isPinned = run.pinned === true;
+      
+      return {
+        index: idx,
+        value: bestTp,
+        timestamp: timestamp,
+        dateStr: date.toLocaleDateString() + ' ' + date.toLocaleTimeString(),
+        pinned: isPinned,
+        llamaVersion: run.llama_cpp_version,
+        gpuDriver: run.gpu_driver_version,
+      };
+    }).filter(d => d.value > 0); // Only runs with successful benchmarks
+    
+    if (chartData.length === 0) {
+      const ctx = canvas.getContext('2d');
+      ctx.font = '14px sans-serif';
+      ctx.fillStyle = 'var(--text2)';
+      ctx.textAlign = 'center';
+      ctx.fillText('No successful benchmark data to chart', canvas.width / 2, canvas.height / 2);
+      return;
+    }
+    
+    const ctx = canvas.getContext('2d');
+    const width = canvas.width;
+    const height = canvas.height;
+    const padding = { top: 20, right: 20, bottom: 40, left: 60 };
+    const plotWidth = width - padding.left - padding.right;
+    const plotHeight = height - padding.top - padding.bottom;
+    
+    // Clear
+    ctx.clearRect(0, 0, width, height);
+    
+    // Background
+    ctx.fillStyle = 'var(--surface2)';
+    ctx.fillRect(0, 0, width, height);
+    
+    // Calculate scales
+    const values = chartData.map(d => d.value);
+    const maxVal = Math.max(...values);
+    const minVal = Math.min(...values);
+    const valueRange = maxVal - minVal || 1;
+    const minPlotVal = minVal - valueRange * 0.1;
+    const maxPlotVal = maxVal + valueRange * 0.1;
+    const plotValueRange = maxPlotVal - minPlotVal;
+    
+    // Draw grid lines
+    ctx.strokeStyle = 'rgba(255,255,255,0.05)';
+    ctx.lineWidth = 1;
+    const gridLines = 5;
+    for (let i = 0; i <= gridLines; i++) {
+      const y = padding.top + (i / gridLines) * plotHeight;
+      ctx.beginPath();
+      ctx.moveTo(padding.left, y);
+      ctx.lineTo(width - padding.right, y);
+      ctx.stroke();
+      
+      // Y-axis labels
+      const val = maxPlotVal - (i / gridLines) * plotValueRange;
+      ctx.fillStyle = 'var(--text2)';
+      ctx.font = '10px sans-serif';
+      ctx.textAlign = 'right';
+      ctx.fillText(val.toFixed(1), padding.left - 8, y + 3);
+    }
+    
+    // Draw line
+    ctx.beginPath();
+    ctx.strokeStyle = '#2ecc71';
+    ctx.lineWidth = 2;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    
+    chartData.forEach((point, i) => {
+      const x = padding.left + (i / Math.max(1, chartData.length - 1)) * plotWidth;
+      const y = padding.top + plotHeight - ((point.value - minPlotVal) / plotValueRange) * plotHeight;
+      
+      if (i === 0) {
+        ctx.moveTo(x, y);
+      } else {
+        ctx.lineTo(x, y);
+      }
+    });
+    ctx.stroke();
+    
+    // Draw points
+    chartData.forEach((point, i) => {
+      const x = padding.left + (i / Math.max(1, chartData.length - 1)) * plotWidth;
+      const y = padding.top + plotHeight - ((point.value - minPlotVal) / plotValueRange) * plotHeight;
+      
+      // Point color: blue for pinned, green for normal
+      ctx.fillStyle = point.pinned ? '#3498db' : '#2ecc71';
+      ctx.beginPath();
+      ctx.arc(x, y, point.pinned ? 5 : 4, 0, Math.PI * 2);
+      ctx.fill();
+      
+      // White border for pinned
+      if (point.pinned) {
+        ctx.strokeStyle = '#fff';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
+    });
+    
+    // X-axis labels (show every Nth label to avoid crowding)
+    const labelStep = Math.max(1, Math.ceil(chartData.length / 8));
+    ctx.fillStyle = 'var(--text2)';
+    ctx.font = '9px sans-serif';
+    ctx.textAlign = 'center';
+    
+    chartData.forEach((point, i) => {
+      if (i % labelStep === 0 || i === chartData.length - 1) {
+        const x = padding.left + (i / Math.max(1, chartData.length - 1)) * plotWidth;
+        const date = new Date(point.timestamp * 1000);
+        const label = date.toLocaleDateString() + '\n' + date.toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'});
+        // Draw multi-line label
+        const lines = label.split('\n');
+        lines.forEach((line, li) => {
+          ctx.fillText(line, x, height - padding.bottom + 14 + li * 12);
+        });
+      }
+    });
+    
+    // Y-axis label
+    ctx.save();
+    ctx.translate(15, height / 2);
+    ctx.rotate(-Math.PI / 2);
+    ctx.fillStyle = 'var(--text2)';
+    ctx.font = '11px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('Throughput (tok/s)', 0, 0);
+    ctx.restore();
+    
+    // Legend
+    const legendY = padding.top + 10;
+    // Pinned legend
+    ctx.fillStyle = '#3498db';
+    ctx.beginPath();
+    ctx.arc(padding.left + 10, legendY, 5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#fff';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.fillStyle = 'var(--text)';
+    ctx.font = '10px sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText('Pinned baseline', padding.left + 20, legendY + 3);
+    
+    // Normal legend
+    ctx.fillStyle = '#2ecc71';
+    ctx.beginPath();
+    ctx.arc(padding.left + 130, legendY, 4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'var(--text)';
+    ctx.fillText('Regular run', padding.left + 140, legendY + 3);
+    
+    // Tooltip on hover - use a separate overlay approach to avoid redraw recursion
+    let tooltipData = null;
+    
+    const redrawChart = () => {
+      // Clear and redraw base chart
+      ctx.clearRect(0, 0, width, height);
+      ctx.fillStyle = 'var(--surface2)';
+      ctx.fillRect(0, 0, width, height);
+      
+      // Grid lines
+      ctx.strokeStyle = 'rgba(255,255,255,0.05)';
+      ctx.lineWidth = 1;
+      for (let i = 0; i <= gridLines; i++) {
+        const y = padding.top + (i / gridLines) * plotHeight;
+        ctx.beginPath();
+        ctx.moveTo(padding.left, y);
+        ctx.lineTo(width - padding.right, y);
+        ctx.stroke();
+        const val = maxPlotVal - (i / gridLines) * plotValueRange;
+        ctx.fillStyle = 'var(--text2)';
+        ctx.font = '10px sans-serif';
+        ctx.textAlign = 'right';
+        ctx.fillText(val.toFixed(1), padding.left - 8, y + 3);
+      }
+      
+      // Line
+      ctx.beginPath();
+      ctx.strokeStyle = '#2ecc71';
+      ctx.lineWidth = 2;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      chartData.forEach((point, i) => {
+        const x = padding.left + (i / Math.max(1, chartData.length - 1)) * plotWidth;
+        const y = padding.top + plotHeight - ((point.value - minPlotVal) / plotValueRange) * plotHeight;
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+      
+      // Points
+      chartData.forEach((point, i) => {
+        const x = padding.left + (i / Math.max(1, chartData.length - 1)) * plotWidth;
+        const y = padding.top + plotHeight - ((point.value - minPlotVal) / plotValueRange) * plotHeight;
+        ctx.fillStyle = point.pinned ? '#3498db' : '#2ecc71';
+        ctx.beginPath();
+        ctx.arc(x, y, point.pinned ? 5 : 4, 0, Math.PI * 2);
+        ctx.fill();
+        if (point.pinned) {
+          ctx.strokeStyle = '#fff';
+          ctx.lineWidth = 2;
+          ctx.stroke();
+        }
+      });
+      
+      // X-axis labels
+      const labelStep = Math.max(1, Math.ceil(chartData.length / 8));
+      ctx.fillStyle = 'var(--text2)';
+      ctx.font = '9px sans-serif';
+      ctx.textAlign = 'center';
+      chartData.forEach((point, i) => {
+        if (i % labelStep === 0 || i === chartData.length - 1) {
+          const x = padding.left + (i / Math.max(1, chartData.length - 1)) * plotWidth;
+          const date = new Date(point.timestamp * 1000);
+          const label = date.toLocaleDateString() + '\n' + date.toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'});
+          const lines = label.split('\n');
+          lines.forEach((line, li) => {
+            ctx.fillText(line, x, height - padding.bottom + 14 + li * 12);
+          });
+        }
+      });
+      
+      // Y-axis label
+      ctx.save();
+      ctx.translate(15, height / 2);
+      ctx.rotate(-Math.PI / 2);
+      ctx.fillStyle = 'var(--text2)';
+      ctx.font = '11px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('Throughput (tok/s)', 0, 0);
+      ctx.restore();
+      
+      // Legend
+      const legendY = padding.top + 10;
+      ctx.fillStyle = '#3498db';
+      ctx.beginPath();
+      ctx.arc(padding.left + 10, legendY, 5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#fff';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.fillStyle = 'var(--text)';
+      ctx.font = '10px sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText('Pinned baseline', padding.left + 20, legendY + 3);
+      ctx.fillStyle = '#2ecc71';
+      ctx.beginPath();
+      ctx.arc(padding.left + 130, legendY, 4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillText('Regular run', padding.left + 140, legendY + 3);
+      
+      // Draw tooltip if active
+      if (tooltipData) {
+        const closest = tooltipData;
+        const tooltipX = closest.canvasX + 15;
+        const tooltipY = closest.canvasY - 10;
+        const tooltipText = [
+          `Run #${closest.index}`,
+          `${closest.value.toFixed(1)} tok/s`,
+          closest.dateStr,
+          closest.pinned ? '📌 Pinned' : '',
+          `llama.cpp: ${closest.llamaVersion}`,
+          `GPU Driver: ${closest.gpuDriver}`
+        ].filter(Boolean).join('\n');
+        
+        const lines = tooltipText.split('\n');
+        const lineHeight = 14;
+        const boxWidth = Math.max(...lines.map(l => ctx.measureText(l).width)) + 16;
+        const boxHeight = lines.length * lineHeight + 8;
+        
+        ctx.fillStyle = 'rgba(0,0,0,0.9)';
+        ctx.fillRect(tooltipX, tooltipY - boxHeight, boxWidth, boxHeight);
+        ctx.strokeStyle = 'var(--blue)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(tooltipX, tooltipY - boxHeight, boxWidth, boxHeight);
+        
+        ctx.fillStyle = 'var(--text)';
+        ctx.font = '11px sans-serif';
+        ctx.textAlign = 'left';
+        lines.forEach((line, i) => {
+          ctx.fillText(line, tooltipX + 8, tooltipY - boxHeight + 14 + i * lineHeight);
+        });
+      }
+    };
+    
+    // Initial draw
+    redrawChart();
+    
+    canvas.onmousemove = (e) => {
+      const rect = canvas.getBoundingClientRect();
+      const mouseX = e.clientX - rect.left;
+      const mouseY = e.clientY - rect.top;
+      
+      let closest = null;
+      let minDist = Infinity;
+      
+      chartData.forEach((point, i) => {
+        const x = padding.left + (i / Math.max(1, chartData.length - 1)) * plotWidth;
+        const y = padding.top + plotHeight - ((point.value - minPlotVal) / plotValueRange) * plotHeight;
+        const dist = Math.sqrt((mouseX - x) ** 2 + (mouseY - y) ** 2);
+        if (dist < minDist && dist < 20) {
+          minDist = dist;
+          closest = { ...point, canvasX: x, canvasY: y };
+        }
+      });
+      
+      if (closest) {
+        tooltipData = closest;
+      } else {
+        tooltipData = null;
+      }
+      redrawChart();
+    };
+    
+    canvas.onmouseleave = () => {
+      tooltipData = null;
+      redrawChart();
+    };
+  }
+  
+  // ===== NEW: Render comparison view =====
+  function renderComparisonView(modal, comparison, history) {
+    const container = modal.querySelector('#comparison-content');
+    if (!container) return;
+    
+    const currentRun = history[comparison.current_run_index];
+    const baselineRun = history[comparison.baseline_run_index];
+    
+    const throughput = comparison.throughput;
+    const isRegression = throughput.regression;
+    const diffPct = throughput.diff_pct !== null ? throughput.diff_pct.toFixed(1) : 'N/A';
+    const diff = throughput.diff !== null ? throughput.diff.toFixed(1) : 'N/A';
+    
+    let html = `
+      <div style="margin-bottom: 1.5rem;">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; flex-wrap: wrap; gap: 1rem;">
+          <div>
+            <h3 style="margin: 0;">Comparison: Current vs Baseline</h3>
+            <div style="color: var(--text2); font-size: 0.85rem;">
+              Current: Run #${comparison.current_run_index} (${new Date((comparison.current_timestamp||0)*1000).toLocaleString()}) vs 
+              Baseline: Run #${comparison.baseline_run_index} (${new Date((comparison.baseline_timestamp||0)*1000).toLocaleString()})
+            </div>
+          </div>
+          <div style="text-align: right;">
+            ${currentRun.pinned ? '<span class="chip" style="background: var(--blue)20; color: var(--blue);">📌 Current Pinned</span>' : ''}
+            ${baselineRun.pinned ? '<span class="chip" style="background: var(--blue)20; color: var(--blue);">📌 Baseline Pinned</span>' : ''}
+          </div>
+        </div>
+        
+        <!-- Throughput Comparison -->
+        <div style="background: var(--surface2); border-radius: 8px; padding: 1.5rem; margin-bottom: 1.5rem;">
+          <h4 style="margin: 0 0 1rem 0;">Throughput Comparison</h4>
+          <div style="display: flex; gap: 2rem; flex-wrap: wrap; align-items: center;">
+            <div style="flex: 1; min-width: 150px;">
+              <div style="font-size: 0.85rem; color: var(--text2);">Current Best</div>
+              <div style="font-size: 2.5rem; font-weight: bold; color: var(--green);">${throughput.current?.toFixed(1) || 'N/A'} tok/s</div>
+            </div>
+            <div style="flex: 1; min-width: 150px;">
+              <div style="font-size: 0.85rem; color: var(--text2);">Baseline Best</div>
+              <div style="font-size: 2.5rem; font-weight: bold; color: var(--blue);">${throughput.baseline?.toFixed(1) || 'N/A'} tok/s</div>
+            </div>
+            <div style="flex: 1; min-width: 150px; text-align: center;">
+              <div style="font-size: 0.85rem; color: var(--text2);">Difference</div>
+              <div style="font-size: 2rem; font-weight: bold; color: ${isRegression ? 'var(--red)' : 'var(--green)'};">
+                ${diffPct >= 0 ? '+' : ''}${diffPct}%
+              </div>
+              <div style="font-size: 1rem; color: var(--text2);">(${diff >= 0 ? '+' : ''}${diff} tok/s)</div>
+              ${isRegression ? '<div style="color: var(--red); font-weight: bold; margin-top: 0.5rem;">⚠ REGRESSION (>5% slower)</div>' : ''}
+            </div>
+          </div>
+        </div>
+    `;
+    
+    // Configuration Drift
+    const configDrift = comparison.config_drift || {};
+    if (Object.keys(configDrift).length > 0) {
+      html += `
+        <div style="background: var(--surface2); border-radius: 8px; padding: 1.5rem; margin-bottom: 1.5rem;">
+          <h4 style="margin: 0 0 1rem 0;">⚙️ Configuration Drift</h4>
+          <p style="color: var(--text2); margin-bottom: 1rem;">Settings that changed between runs:</p>
+          <table style="width: 100%; border-collapse: collapse; font-size: 0.85rem;">
+            <thead>
+              <tr style="border-bottom: 1px solid var(--surface3);">
+                <th style="text-align: left; padding: 0.5rem;">Parameter</th>
+                <th style="text-align: left; padding: 0.5rem;">Current</th>
+                <th style="text-align: left; padding: 0.5rem;">Baseline</th>
+              </tr>
+            </thead>
+            <tbody>
+      `;
+      
+      Object.entries(configDrift).forEach(([key, values]) => {
+        html += `
+          <tr style="border-bottom: 1px solid var(--surface3);">
+            <td style="padding: 0.5rem; font-family: monospace;">${key}</td>
+            <td style="padding: 0.5rem; font-family: monospace;">${values.current !== undefined ? values.current : '(not set)'}</td>
+            <td style="padding: 0.5rem; font-family: monospace;">${values.baseline !== undefined ? values.baseline : '(not set)'}</td>
+          </tr>
+        `;
+      });
+      
+      html += `
+            </tbody>
+          </table>
+        </div>
+      `;
+    } else {
+      html += `
+        <div style="background: var(--surface2); border-radius: 8px; padding: 1.5rem; margin-bottom: 1.5rem;">
+          <h4 style="margin: 0 0 1rem 0;">⚙️ Configuration Drift</h4>
+          <p style="color: var(--green);">No configuration changes detected between runs.</p>
+        </div>
+      `;
+    }
+    
+    // Hardware Changes
+    const hwChanges = comparison.hardware_changes || {};
+    if (Object.keys(hwChanges).length > 0) {
+      html += `
+        <div style="background: var(--surface2); border-radius: 8px; padding: 1.5rem; margin-bottom: 1.5rem;">
+          <h4 style="margin: 0 0 1rem 0;">🖥️ Hardware Changes</h4>
+          <table style="width: 100%; border-collapse: collapse; font-size: 0.85rem;">
+            <thead>
+              <tr style="border-bottom: 1px solid var(--surface3);">
+                <th style="text-align: left; padding: 0.5rem;">Component</th>
+                <th style="text-align: left; padding: 0.5rem;">Current</th>
+                <th style="text-align: left; padding: 0.5rem;">Baseline</th>
+              </tr>
+            </thead>
+            <tbody>
+      `;
+      
+      Object.entries(hwChanges).forEach(([key, values]) => {
+        const displayKey = key.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
+        html += `
+          <tr style="border-bottom: 1px solid var(--surface3);">
+            <td style="padding: 0.5rem;">${displayKey}</td>
+            <td style="padding: 0.5rem;">${values.current !== undefined ? values.current : 'N/A'}</td>
+            <td style="padding: 0.5rem;">${values.baseline !== undefined ? values.baseline : 'N/A'}</td>
+          </tr>
+        `;
+      });
+      
+      html += `
+            </tbody>
+          </table>
+        </div>
+      `;
+    }
+    
+    // Version Changes
+    const versionChanges = comparison.version_changes || {};
+    if (Object.keys(versionChanges).length > 0) {
+      html += `
+        <div style="background: var(--surface2); border-radius: 8px; padding: 1.5rem; margin-bottom: 1.5rem;">
+          <h4 style="margin: 0 0 1rem 0;">📦 Version Changes</h4>
+          <table style="width: 100%; border-collapse: collapse; font-size: 0.85rem;">
+            <thead>
+              <tr style="border-bottom: 1px solid var(--surface3);">
+                <th style="text-align: left; padding: 0.5rem;">Component</th>
+                <th style="text-align: left; padding: 0.5rem;">Current</th>
+                <th style="text-align: left; padding: 0.5rem;">Baseline</th>
+              </tr>
+            </thead>
+            <tbody>
+      `;
+      
+      Object.entries(versionChanges).forEach(([key, values]) => {
+        const displayKey = key.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
+        html += `
+          <tr style="border-bottom: 1px solid var(--surface3);">
+            <td style="padding: 0.5rem;">${displayKey}</td>
+            <td style="padding: 0.5rem; font-family: monospace; word-break: break-all;">${values.current || 'N/A'}</td>
+            <td style="padding: 0.5rem; font-family: monospace; word-break: break-all;">${values.baseline || 'N/A'}</td>
+          </tr>
+        `;
+      });
+      
+      html += `
+            </tbody>
+          </table>
+        </div>
+      `;
+    }
+    
+    if (Object.keys(configDrift).length === 0 && Object.keys(hwChanges).length === 0 && Object.keys(versionChanges).length === 0) {
+      html += `
+        <div style="background: var(--surface2); border-radius: 8px; padding: 1.5rem; text-align: center; color: var(--green);">
+          <h4 style="margin: 0 0 0.5rem 0;">✅ No Significant Changes</h4>
+          <p>Configuration, hardware, and versions are identical between runs.</p>
+        </div>
+      `;
+    }
+    
+    container.innerHTML = html;
   }
 
   // Draw sparkline mini-charts
