@@ -1427,7 +1427,7 @@ class BenchmarkOptimizer:
                 "current_result": None,
                 "best_result": None,
                 "start_time": start_time,
-                "elapsed_sec": 0,
+                "elapsed_sec": time.time() - start_time,
                 "ctx_groups": sorted_ctx_sizes,
                 "current_ctx_group": None,
                 "sweep_params": {
