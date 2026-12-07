@@ -1934,7 +1934,8 @@ class BenchmarkOptimizer:
         self, 
         model_path: str, 
         max_duration_sec: int = 100,
-        optimization_target: str = 'balanced'
+        optimization_target: str = 'balanced',
+        progress_callback: Optional[Callable[[int, int, Dict[str, Any], Optional[Dict[str, Any]]], None]] = None
     ) -> Dict[str, Any]:
         """
         Main optimization function that orchestrates the entire process.
@@ -1943,6 +1944,7 @@ class BenchmarkOptimizer:
             model_path: Path to model file
             max_duration_sec: Maximum time to spend on benchmarking
             optimization_target: Target metric for optimization
+            progress_callback: Optional callback(current_idx, total_configs, current_config, current_result)
             
         Returns:
             Dictionary containing optimal settings and benchmark results
@@ -2051,7 +2053,8 @@ class BenchmarkOptimizer:
         if missing_configs:
             try:
                 new_benchmark_results = self.run_benchmark_sweep(
-                    model_path, missing_configs, max_duration_sec, optimization_target
+                    model_path, missing_configs, max_duration_sec, optimization_target,
+                    progress_callback=progress_callback
                 )
             except Exception as e:
                 log.warning(f"Benchmark sweep failed with exception: {e}. Using cached results only.")
@@ -2142,7 +2145,8 @@ class BenchmarkOptimizer:
         self,
         model_path: str,
         current_config: Dict[str, Any],
-        max_duration_sec: int = 100
+        max_duration_sec: int = 100,
+        progress_callback: Optional[Callable[[int, int, Dict[str, Any], Optional[Dict[str, Any]]], None]] = None
     ) -> Dict[str, Any]:
         """
         Run a single benchmark with the provided configuration.
@@ -2151,6 +2155,7 @@ class BenchmarkOptimizer:
             model_path: Path to model file
             current_config: Current configuration to benchmark
             max_duration_sec: Maximum time for the benchmark
+            progress_callback: Optional callback(current_idx, total_configs, current_config, current_result)
             
         Returns:
             Dictionary containing benchmark result and optimal settings (same as current config)
@@ -2236,13 +2241,42 @@ class BenchmarkOptimizer:
         log.info(f"Running single benchmark sweep for {model_path} with {len(prompt_sizes)} prompt sizes: {prompt_sizes}")
         
         all_benchmark_results = []
+        start_time = time.time()
+        
+        # Initialize progress tracking
+        _set_benchmark_progress(model_path, {
+            "phase": "benchmarking",
+            "current_config_index": 0,
+            "total_configs": len(prompt_sizes),
+            "current_config": {},
+            "current_result": None,
+            "best_result": None,
+            "start_time": start_time,
+            "elapsed_sec": 0,
+        })
         
         def cancel_callback():
             """Callback to signal cancellation to the runner."""
             self._cancel_requested = True
         
         # Run benchmark for each prompt size
-        for n_prompt in prompt_sizes:
+        for i, n_prompt in enumerate(prompt_sizes):
+            # Update progress - starting this config
+            elapsed = time.time() - start_time
+            current_config_with_prompt = {**filtered_config, "n_prompt": n_prompt}
+            _set_benchmark_progress(model_path, {
+                "phase": "benchmarking",
+                "current_config_index": i,
+                "total_configs": len(prompt_sizes),
+                "current_config": current_config_with_prompt,
+                "current_result": None,
+                "best_result": all_benchmark_results[0] if all_benchmark_results else None,
+                "start_time": start_time,
+                "elapsed_sec": elapsed,
+            })
+            if progress_callback:
+                progress_callback(i, len(prompt_sizes), current_config_with_prompt, None)
+            
             # Check for cancellation before starting
             if self._cancel_requested:
                 log.info(f"Single benchmark cancelled before prompt size {n_prompt}")
@@ -2329,6 +2363,47 @@ class BenchmarkOptimizer:
             }
             
             all_benchmark_results.append(benchmark_result)
+            
+            # Update progress - config completed
+            elapsed = time.time() - start_time
+            best_so_far = None
+            successful = [r for r in all_benchmark_results if r.get("success", False)]
+            if successful:
+                best_so_far = max(successful, key=lambda x: x.get("tg_avg", 0))
+            
+            current_config_with_prompt = {**filtered_config, "n_prompt": n_prompt}
+            _set_benchmark_progress(model_path, {
+                "phase": "benchmarking",
+                "current_config_index": i + 1,
+                "total_configs": len(prompt_sizes),
+                "current_config": current_config_with_prompt,
+                "current_result": benchmark_result,
+                "best_result": best_so_far,
+                "start_time": start_time,
+                "elapsed_sec": elapsed,
+            })
+            if progress_callback:
+                progress_callback(i + 1, len(prompt_sizes), current_config_with_prompt, benchmark_result)
+        
+        # Final progress update
+        elapsed = time.time() - start_time
+        best_so_far = None
+        successful = [r for r in all_benchmark_results if r.get("success", False)]
+        if successful:
+            best_so_far = max(successful, key=lambda x: x.get("tg_avg", 0))
+        
+        _set_benchmark_progress(model_path, {
+            "phase": "complete",
+            "current_config_index": len(prompt_sizes),
+            "total_configs": len(prompt_sizes),
+            "current_config": {},
+            "current_result": None,
+            "best_result": best_so_far,
+            "start_time": start_time,
+            "elapsed_sec": elapsed,
+        })
+        if progress_callback:
+            progress_callback(len(prompt_sizes), len(prompt_sizes), {}, best_so_far)
         
         # Load existing cache to preserve historical results and optimal settings
         cache_key = self._generate_cache_key(model_path, hardware_info, "current_config_test")
@@ -2367,6 +2442,7 @@ class BenchmarkOptimizer:
         }
         self._save_to_cache(cache_key, result_to_cache, hardware_info)
         
+        _clear_benchmark_progress(model_path)
         _unregister_optimizer(model_path)
         return {
             "optimal_settings": optimal_settings,

@@ -1372,14 +1372,14 @@ def api_benchmark_cancel():
 @system_bp.route("/api/benchmark-progress/<model_name>", methods=["GET"])
 def api_benchmark_progress(model_name):
     """
-    Get real-time benchmark progress for a model.
+    Get real-time benchmark progress for a model (polling endpoint).
     
     Path parameter:
         model_name: Name of the model being benchmarked
     
     Response:
         {
-            "phase": "initializing|warmup|benchmarking|batched_bench|deep_sweep|complete|cancelled",
+            "phase": "initializing|warmup|benchmarking|batched_bench|deep_sweep|complete|cancelled|idle",
             "current_config_index": int,
             "total_configs": int,
             "current_config": {...},
@@ -1457,3 +1457,164 @@ def api_benchmark_progress(model_name):
     except Exception as e:
         log.exception(f"Failed to get benchmark progress for '{model_name}'")
         return jsonify({"error": f"Failed to get progress: {str(e)}"}), 500
+
+
+@system_bp.route("/api/benchmark-progress-stream/<model_name>", methods=["GET"])
+def api_benchmark_progress_stream(model_name):
+    """
+    Server-Sent Events endpoint for real-time benchmark progress streaming.
+    
+    Path parameter:
+        model_name: Name of the model being benchmarked
+    
+    Event stream format:
+        data: {"phase": "...", "current_config_index": 0, "total_configs": 5, ...}
+        data: {"phase": "...", "current_config_index": 1, "total_configs": 5, ...}
+        ...
+        data: {"phase": "complete", ...}
+    
+    The stream automatically closes when benchmark completes or is cancelled.
+    """
+    from flask import Response, stream_with_context
+    from webapp.optimizer import _get_benchmark_progress
+    from webapp.config import resolve_model_path
+    import json
+    import time
+    
+    # Validate model name
+    try:
+        model_name = str(model_name).strip()
+        if not model_name:
+            return jsonify({"error": "Missing model name"}), 400
+    except Exception:
+        return jsonify({"error": "Invalid model name"}), 400
+    
+    # Get models to find model path
+    models = get_models()
+    model_info = models.get(model_name)
+    
+    if not model_info:
+        return jsonify({"error": f"Unknown model '{model_name}'"}), 404
+    
+    # Get model path
+    model_path_str = model_info.get("model_path", "")
+    if not model_path_str:
+        return jsonify({"error": f"Model '{model_name}' has no associated file path"}), 400
+    
+    # Resolve model path
+    try:
+        model_path = resolve_model_path(model_path_str)
+        if not model_path.exists():
+            return jsonify({"error": f"Model file not found: {model_path}"}), 404
+    except Exception as e:
+        log.exception(f"Failed to resolve model path for '{model_name}'")
+        return jsonify({"error": f"Failed to resolve model path: {e}"}), 500
+    
+    normalized_path = str(model_path)
+    
+    def generate():
+        last_progress = None
+        last_phase = None
+        consecutive_empty = 0
+        max_consecutive_empty = 10  # Give up after 10 seconds of no progress (idle)
+        
+        while True:
+            try:
+                progress = _get_benchmark_progress(normalized_path)
+                
+                if progress is None:
+                    # No active benchmark - send idle and close if we've been idle for a while
+                    if last_phase in ("complete", "cancelled", "idle"):
+                        # Already completed or was idle - send final idle and close
+                        data = {
+                            "phase": "idle",
+                            "current_config_index": 0,
+                            "total_configs": 0,
+                            "current_config": {},
+                            "current_result": None,
+                            "best_result": None,
+                            "start_time": 0,
+                            "elapsed_sec": 0,
+                            "progress_pct": 0,
+                            "eta_sec": 0,
+                        }
+                        yield f"data: {json.dumps(data)}\n\n"
+                        break
+                    
+                    consecutive_empty += 1
+                    if consecutive_empty >= max_consecutive_empty:
+                        # No benchmark running for a while - send idle and close
+                        data = {
+                            "phase": "idle",
+                            "current_config_index": 0,
+                            "total_configs": 0,
+                            "current_config": {},
+                            "current_result": None,
+                            "best_result": None,
+                            "start_time": 0,
+                            "elapsed_sec": 0,
+                            "progress_pct": 0,
+                            "eta_sec": 0,
+                        }
+                        yield f"data: {json.dumps(data)}\n\n"
+                        break
+                    
+                    # Send keepalive comment to keep connection alive
+                    yield ": keepalive\n\n"
+                    time.sleep(1)
+                    continue
+                
+                consecutive_empty = 0  # Reset counter when we have progress
+                
+                # Calculate progress percentage
+                total = progress.get("total_configs", 0)
+                current = progress.get("current_config_index", 0)
+                progress_pct = (current / total * 100) if total > 0 else 0
+                
+                # Calculate ETA based on current rate
+                elapsed = progress.get("elapsed_sec", 0)
+                if current > 0 and elapsed > 0 and total > current:
+                    rate = current / elapsed  # configs per second
+                    remaining = total - current
+                    eta_sec = remaining / rate if rate > 0 else 0
+                else:
+                    eta_sec = 0
+                
+                # Build progress data
+                data = {
+                    **progress,
+                    "progress_pct": round(progress_pct, 1),
+                    "eta_sec": round(eta_sec, 1),
+                }
+                
+                # Only send if data changed (avoid duplicate events)
+                current_phase = progress.get("phase", "")
+                if data != last_progress or current_phase != last_phase:
+                    yield f"data: {json.dumps(data)}\n\n"
+                    last_progress = data.copy()
+                    last_phase = current_phase
+                    
+                    # Close stream when benchmark completes or is cancelled
+                    if current_phase in ("complete", "cancelled"):
+                        break
+                
+                time.sleep(0.5)  # Poll every 500ms for updates
+                
+            except GeneratorExit:
+                # Client disconnected
+                break
+            except Exception as e:
+                log.warning(f"Error in benchmark progress stream: {e}")
+                # Send error and close
+                yield f"data: {json.dumps({'error': str(e), 'phase': 'error'})}\n\n"
+                break
+    
+    return Response(
+        stream_with_context(generate()),
+        mimetype="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",  # Disable nginx buffering
+        }
+    )

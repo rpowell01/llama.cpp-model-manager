@@ -2507,6 +2507,169 @@ content.querySelectorAll('.panel-section h3').forEach(h3 => {
     });
   }
 
+  // Phase badge icons and labels (shared)
+  const phaseIcons = {
+    "initializing": "⏳",
+    "warmup": "🔥",
+    "benchmarking": "⚡",
+    "batched_bench": "📊",
+    "deep_sweep": "🔬",
+    "complete": "✅",
+    "cancelled": "❌",
+    "idle": "⏸️",
+  };
+  const phaseLabels = {
+    "initializing": "Initializing",
+    "warmup": "Warmup",
+    "benchmarking": "Benchmarking",
+    "batched_bench": "Batched Bench",
+    "deep_sweep": "Deep Sweep",
+    "complete": "Complete",
+    "cancelled": "Cancelled",
+    "idle": "Idle",
+  };
+  
+  function formatConfig(config) {
+    if (!config || Object.keys(config).length === 0) return "";
+    const parts = [];
+    if (config.n_gpu_layers !== undefined) parts.push(`ngl=${config.n_gpu_layers}`);
+    if (config.gpu_layers !== undefined) parts.push(`ngl=${config.gpu_layers}`);
+    if (config.batch_size !== undefined) parts.push(`batch=${config.batch_size}`);
+    if (config.threads !== undefined) parts.push(`threads=${config.threads}`);
+    if (config.cache_type_k !== undefined) parts.push(`cache=${config.cache_type_k}`);
+    if (config.ctx_size !== undefined) parts.push(`ctx=${config.ctx_size}`);
+    return parts.join(", ");
+  }
+  
+  function updatePhaseBadges(phaseBadgesEl, phase) {
+    if (!phaseBadgesEl) return;
+    const icon = phaseIcons[phase] || "⏳";
+    const label = phaseLabels[phase] || phase;
+    phaseBadgesEl.innerHTML = `<span style="display: inline-flex; align-items: center; gap: 0.25rem; padding: 0.15rem 0.5rem; border-radius: 3px; background: var(--surface2); border: 1px solid var(--surface3); font-size: 0.65rem; font-weight: 600;">${icon} ${label}</span>`;
+  }
+  
+  /**
+   * Connect to SSE progress stream and update UI elements.
+   * Returns a cleanup function to close the connection.
+   * @param {string} modelName - Model name
+   * @param {Object} ui - UI elements object
+   * @param {Function} onComplete - Callback when stream ends (phase complete/cancelled)
+   * @returns {Function} Cleanup function
+   */
+  function connectProgressStream(modelName, ui, onComplete) {
+    const {
+      progressText, progressPctEl, etaEl, progressBar,
+      phaseBadgesEl, currentConfigEl, throughputEl, detailsEl
+    } = ui;
+    
+    let eventSource = null;
+    let lastProgressPhase = "";
+    let isClosed = false;
+    
+    function handleProgress(progress) {
+      if (isClosed) return;
+      
+      // Update progress bar
+      const pct = progress.progress_pct || 0;
+      if (progressBar) progressBar.style.width = `${Math.min(100, Math.max(0, pct))}%`;
+      if (progressPctEl) progressPctEl.textContent = `${Math.round(pct)}%`;
+      
+      // Update ETA
+      if (etaEl && progress.eta_sec > 0) {
+        const eta = progress.eta_sec;
+        if (eta < 60) {
+          etaEl.textContent = `ETA: ${Math.round(eta)}s`;
+        } else {
+          etaEl.textContent = `ETA: ${Math.round(eta / 60)}m ${Math.round(eta % 60)}s`;
+        }
+      } else if (etaEl) {
+        etaEl.textContent = "";
+      }
+      
+      // Update phase badge
+      if (progress.phase && progress.phase !== lastProgressPhase) {
+        lastProgressPhase = progress.phase;
+        updatePhaseBadges(phaseBadgesEl, progress.phase);
+      }
+      
+      // Update progress text
+      if (progressText) {
+        const current = progress.current_config_index || 0;
+        const total = progress.total_configs || 0;
+        if (total > 0) {
+          progressText.textContent = `${phaseLabels[progress.phase] || progress.phase}: ${current}/${total} configs`;
+        } else {
+          progressText.textContent = phaseLabels[progress.phase] || progress.phase;
+        }
+      }
+      
+      // Update current config
+      if (currentConfigEl && progress.current_config && Object.keys(progress.current_config).length > 0) {
+        currentConfigEl.textContent = `Config: ${formatConfig(progress.current_config)}`;
+      }
+      
+      // Update throughput (best so far)
+      if (throughputEl && progress.best_result) {
+        const best = progress.best_result;
+        const tg = best.tg_avg || best.batched_throughput || 0;
+        const pp = best.pp_avg || 0;
+        const current = progress.current_result ? (progress.current_result.tg_avg || progress.current_result.batched_throughput || 0) : 0;
+        if (tg > 0 || current > 0) {
+          let throughputHtml = "";
+          if (tg > 0) throughputHtml += `Best: ${tg.toFixed(1)} tok/s`;
+          if (pp > 0 && tg > 0) throughputHtml += ` | PP: ${pp.toFixed(1)} tok/s`;
+          if (current > 0) throughputHtml += ` | Current: ${current.toFixed(1)} tok/s`;
+          throughputEl.innerHTML = throughputHtml;
+        }
+      }
+      
+      // Update details with elapsed time
+      if (detailsEl && progress.elapsed_sec > 0) {
+        detailsEl.textContent = `Elapsed: ${Math.round(progress.elapsed_sec)}s`;
+      }
+      
+      // Check if stream should close
+      if (progress.phase === "complete" || progress.phase === "cancelled" || progress.phase === "error" || progress.phase === "idle") {
+        close();
+        if (onComplete) onComplete(progress);
+      }
+    }
+    
+    function close() {
+      if (isClosed) return;
+      isClosed = true;
+      if (eventSource) {
+        eventSource.close();
+        eventSource = null;
+      }
+    }
+    
+    // Create EventSource connection
+    const url = `/api/benchmark-progress-stream/${encodeURIComponent(modelName)}`;
+    eventSource = new EventSource(url);
+    
+    eventSource.onmessage = (event) => {
+      try {
+        const progress = JSON.parse(event.data);
+        handleProgress(progress);
+      } catch (e) {
+        console.warn("Failed to parse SSE progress:", e);
+      }
+    };
+    
+    eventSource.onerror = (err) => {
+      // EventSource automatically reconnects, but we can handle fatal errors
+      if (eventSource.readyState === EventSource.CLOSED) {
+        // Connection closed permanently
+        close();
+        if (onComplete) onComplete({ phase: "error", error: "Connection closed" });
+      }
+    };
+    
+    // Return cleanup function
+    return close;
+  }
+
   // Shared optimization logic
   async function runOptimization(modelName, modelSafeId, content, useEmpirical) {
     const statusEl = document.getElementById(`optimize-status-${modelSafeId}`);
@@ -2657,138 +2820,35 @@ content.querySelectorAll('.panel-section h3').forEach(h3 => {
         signal: abortController.signal,
       });
 
-      // Poll real progress from server for empirical mode
-      let progressInterval = null;
-      let lastProgressPhase = "";
-      
-      // Phase badge icons and labels
-      const phaseIcons = {
-        "initializing": "⏳",
-        "warmup": "🔥",
-        "benchmarking": "⚡",
-        "batched_bench": "📊",
-        "deep_sweep": "🔬",
-        "complete": "✅",
-        "cancelled": "❌",
-        "idle": "⏸️",
-      };
-      const phaseLabels = {
-        "initializing": "Initializing",
-        "warmup": "Warmup",
-        "benchmarking": "Benchmarking",
-        "batched_bench": "Batched Bench",
-        "deep_sweep": "Deep Sweep",
-        "complete": "Complete",
-        "cancelled": "Cancelled",
-        "idle": "Idle",
-      };
-      
-      function formatConfig(config) {
-        if (!config || Object.keys(config).length === 0) return "";
-        const parts = [];
-        if (config.n_gpu_layers !== undefined) parts.push(`ngl=${config.n_gpu_layers}`);
-        if (config.gpu_layers !== undefined) parts.push(`ngl=${config.gpu_layers}`);
-        if (config.batch_size !== undefined) parts.push(`batch=${config.batch_size}`);
-        if (config.threads !== undefined) parts.push(`threads=${config.threads}`);
-        if (config.cache_type_k !== undefined) parts.push(`cache=${config.cache_type_k}`);
-        if (config.ctx_size !== undefined) parts.push(`ctx=${config.ctx_size}`);
-        return parts.join(", ");
-      }
-      
-      function updatePhaseBadges(phase) {
-        if (!phaseBadgesEl) return;
-        const icon = phaseIcons[phase] || "⏳";
-        const label = phaseLabels[phase] || phase;
-        phaseBadgesEl.innerHTML = `<span style="display: inline-flex; align-items: center; gap: 0.25rem; padding: 0.15rem 0.5rem; border-radius: 3px; background: var(--surface2); border: 1px solid var(--surface3); font-size: 0.65rem; font-weight: 600;">${icon} ${label}</span>`;
-      }
-      
-      async function pollProgress() {
-        if (isCancelled) return;
-        
-        try {
-          const resp = await fetch(`/api/benchmark-progress/${encodeURIComponent(modelName)}`);
-          if (!resp.ok) return;
-          
-          const progress = await resp.json();
-          
-          // Update progress bar
-          const pct = progress.progress_pct || 0;
-          progressBar.style.width = `${Math.min(100, Math.max(0, pct))}%`;
-          if (progressPctEl) progressPctEl.textContent = `${Math.round(pct)}%`;
-          
-          // Update ETA
-          if (etaEl && progress.eta_sec > 0) {
-            const eta = progress.eta_sec;
-            if (eta < 60) {
-              etaEl.textContent = `ETA: ${Math.round(eta)}s`;
-            } else {
-              etaEl.textContent = `ETA: ${Math.round(eta / 60)}m ${Math.round(eta % 60)}s`;
-            }
-          } else if (etaEl) {
-            etaEl.textContent = "";
-          }
-          
-          // Update phase badge
-          if (progress.phase && progress.phase !== lastProgressPhase) {
-            lastProgressPhase = progress.phase;
-            updatePhaseBadges(progress.phase);
-          }
-          
-          // Update progress text
-          if (progressText) {
-            const current = progress.current_config_index || 0;
-            const total = progress.total_configs || 0;
-            if (total > 0) {
-              progressText.textContent = `${phaseLabels[progress.phase] || progress.phase}: ${current}/${total} configs`;
-            } else {
-              progressText.textContent = phaseLabels[progress.phase] || progress.phase;
-            }
-          }
-          
-          // Update current config
-          if (currentConfigEl && progress.current_config && Object.keys(progress.current_config).length > 0) {
-            currentConfigEl.textContent = `Config: ${formatConfig(progress.current_config)}`;
-          }
-          
-          // Update throughput (best so far)
-          if (throughputEl && progress.best_result) {
-            const best = progress.best_result;
-            const tg = best.tg_avg || best.batched_throughput || 0;
-            const pp = best.pp_avg || 0;
-            const current = progress.current_result ? (progress.current_result.tg_avg || progress.current_result.batched_throughput || 0) : 0;
-            if (tg > 0 || current > 0) {
-              let throughputHtml = "";
-              if (tg > 0) throughputHtml += `Best: ${tg.toFixed(1)} tok/s`;
-              if (pp > 0 && tg > 0) throughputHtml += ` | PP: ${pp.toFixed(1)} tok/s`;
-              if (current > 0) throughputHtml += ` | Current: ${current.toFixed(1)} tok/s`;
-              throughputEl.innerHTML = throughputHtml;
-            }
-          }
-          
-          // Update details with elapsed time
-          if (detailsEl && progress.elapsed_sec > 0) {
-            detailsEl.textContent = `Elapsed: ${Math.round(progress.elapsed_sec)}s`;
-          }
-          
-        } catch (err) {
-          // Ignore polling errors
-        }
-      }
+      // Connect to SSE progress stream for empirical mode
+      let closeProgressStream = null;
+      let streamCompleted = false;
+      let finalProgress = null;
       
       if (useEmpirical) {
-        // Start polling immediately
-        await pollProgress();
-        progressInterval = setInterval(pollProgress, 1500);
+        const ui = {
+          progressText, progressPctEl, etaEl, progressBar,
+          phaseBadgesEl, currentConfigEl, throughputEl, detailsEl
+        };
+        
+        closeProgressStream = connectProgressStream(modelName, ui, (progress) => {
+          streamCompleted = true;
+          finalProgress = progress;
+        });
       }
 
       const resp = await fetchPromise;
       
-      if (progressInterval) {
-        clearInterval(progressInterval);
+      // Wait for SSE stream to complete (or fallback to final poll if not using SSE)
+      if (useEmpirical && !streamCompleted) {
+        // Fallback: wait a bit for stream to complete
+        await new Promise(resolve => setTimeout(resolve, 500));
       }
       
-      // Final progress poll to get complete state
-      await pollProgress();
+      // Clean up SSE connection if still open
+      if (closeProgressStream) {
+        closeProgressStream();
+      }
       
       const result = await resp.json();
       
@@ -2853,44 +2913,50 @@ content.querySelectorAll('.panel-section h3').forEach(h3 => {
         alert(`Optimization complete! Applied ${updatedCount} settings. Review and click Save to persist.`);
       }
       
-    } catch (err) {
-      if (progressInterval) {
-        clearInterval(progressInterval);
+        } catch (err) {
+          // Clean up SSE connection on error
+          if (closeProgressStream) {
+            closeProgressStream();
+          }
+          
+          console.error("Optimization failed", err);
+          
+          if (err.name === "AbortError" || isCancelled) {
+            if (statusEl) {
+              statusEl.textContent = "Optimization cancelled by user";
+              statusEl.style.color = "var(--orange)";
+            }
+            if (useEmpirical) {
+              progressText.textContent = "Cancelled";
+              detailsEl.textContent = "";
+            }
+          } else {
+            if (statusEl) {
+              statusEl.textContent = `Error: ${err.message}`;
+              statusEl.style.color = "var(--red)";
+            }
+            if (useEmpirical) {
+              progressText.textContent = `Error: ${err.message}`;
+              detailsEl.textContent = "";
+            }
+            alert(`Optimization failed: ${err.message}`);
+          }
+        } finally {
+          // Ensure SSE connection is closed
+          if (closeProgressStream) {
+            closeProgressStream();
+          }
+          
+          btn.disabled = false;
+          btn.textContent = useEmpirical ? "[Optimize] Optimize Settings (Empirical Benchmarks)" : "[Quick] Quick Optimize (Heuristics)";
+          
+          if (useEmpirical) {
+            progressContainer.style.display = "none";
+            cancelBtn.disabled = false;
+            cancelBtn.textContent = "Cancel";
+          }
+        }
       }
-      
-      console.error("Optimization failed", err);
-      
-      if (err.name === "AbortError" || isCancelled) {
-        if (statusEl) {
-          statusEl.textContent = "Optimization cancelled by user";
-          statusEl.style.color = "var(--orange)";
-        }
-        if (useEmpirical) {
-          progressText.textContent = "Cancelled";
-          detailsEl.textContent = "";
-        }
-      } else {
-        if (statusEl) {
-          statusEl.textContent = `Error: ${err.message}`;
-          statusEl.style.color = "var(--red)";
-        }
-        if (useEmpirical) {
-          progressText.textContent = `Error: ${err.message}`;
-          detailsEl.textContent = "";
-        }
-        alert(`Optimization failed: ${err.message}`);
-      }
-    } finally {
-      btn.disabled = false;
-      btn.textContent = useEmpirical ? "[Optimize] Optimize Settings (Empirical Benchmarks)" : "[Quick] Quick Optimize (Heuristics)";
-      
-      if (useEmpirical) {
-        progressContainer.style.display = "none";
-        cancelBtn.disabled = false;
-        cancelBtn.textContent = "Cancel";
-      }
-    }
-  }
 
   // View historical benchmarks without running new ones
   async function viewHistoricalBenchmarks(modelName, modelSafeId) {
@@ -3006,124 +3072,6 @@ content.querySelectorAll('.panel-section h3').forEach(h3 => {
       };
     }
 
-    let progressInterval = null;
-    const startTime = Date.now();
-    let lastProgressPhase = "";
-    
-    // Phase badge icons and labels (reuse from runOptimization)
-    const phaseIcons = {
-      "initializing": "⏳",
-      "warmup": "🔥",
-      "benchmarking": "⚡",
-      "batched_bench": "📊",
-      "deep_sweep": "🔬",
-      "complete": "✅",
-      "cancelled": "❌",
-      "idle": "⏸️",
-    };
-    const phaseLabels = {
-      "initializing": "Initializing",
-      "warmup": "Warmup",
-      "benchmarking": "Benchmarking",
-      "batched_bench": "Batched Bench",
-      "deep_sweep": "Deep Sweep",
-      "complete": "Complete",
-      "cancelled": "Cancelled",
-      "idle": "Idle",
-    };
-    
-    function formatConfig(config) {
-      if (!config || Object.keys(config).length === 0) return "";
-      const parts = [];
-      if (config.n_gpu_layers !== undefined) parts.push(`ngl=${config.n_gpu_layers}`);
-      if (config.gpu_layers !== undefined) parts.push(`ngl=${config.gpu_layers}`);
-      if (config.batch_size !== undefined) parts.push(`batch=${config.batch_size}`);
-      if (config.threads !== undefined) parts.push(`threads=${config.threads}`);
-      if (config.cache_type_k !== undefined) parts.push(`cache=${config.cache_type_k}`);
-      if (config.ctx_size !== undefined) parts.push(`ctx=${config.ctx_size}`);
-      return parts.join(", ");
-    }
-    
-    function updatePhaseBadges(phase) {
-      if (!phaseBadgesEl) return;
-      const icon = phaseIcons[phase] || "⏳";
-      const label = phaseLabels[phase] || phase;
-      phaseBadgesEl.innerHTML = `<span style="display: inline-flex; align-items: center; gap: 0.25rem; padding: 0.15rem 0.5rem; border-radius: 3px; background: var(--surface2); border: 1px solid var(--surface3); font-size: 0.65rem; font-weight: 600;">${icon} ${label}</span>`;
-    }
-    
-    async function pollProgress() {
-      if (isCancelled) return;
-      
-      try {
-        const resp = await fetch(`/api/benchmark-progress/${encodeURIComponent(modelName)}`);
-        if (!resp.ok) return;
-        
-        const progress = await resp.json();
-        
-        // Update progress bar
-        const pct = progress.progress_pct || 0;
-        progressBar.style.width = `${Math.min(100, Math.max(0, pct))}%`;
-        if (progressPctEl) progressPctEl.textContent = `${Math.round(pct)}%`;
-        
-        // Update ETA
-        if (etaEl && progress.eta_sec > 0) {
-          const eta = progress.eta_sec;
-          if (eta < 60) {
-            etaEl.textContent = `ETA: ${Math.round(eta)}s`;
-          } else {
-            etaEl.textContent = `ETA: ${Math.round(eta / 60)}m ${Math.round(eta % 60)}s`;
-          }
-        } else if (etaEl) {
-          etaEl.textContent = "";
-        }
-        
-        // Update phase badge
-        if (progress.phase && progress.phase !== lastProgressPhase) {
-          lastProgressPhase = progress.phase;
-          updatePhaseBadges(progress.phase);
-        }
-        
-        // Update progress text
-        if (progressText) {
-          const current = progress.current_config_index || 0;
-          const total = progress.total_configs || 0;
-          if (total > 0) {
-            progressText.textContent = `${phaseLabels[progress.phase] || progress.phase}: ${current}/${total} configs`;
-          } else {
-            progressText.textContent = phaseLabels[progress.phase] || progress.phase;
-          }
-        }
-        
-        // Update current config
-        if (currentConfigEl && progress.current_config && Object.keys(progress.current_config).length > 0) {
-          currentConfigEl.textContent = `Config: ${formatConfig(progress.current_config)}`;
-        }
-        
-        // Update throughput (best so far)
-        if (throughputEl && progress.best_result) {
-          const best = progress.best_result;
-          const tg = best.tg_avg || best.batched_throughput || 0;
-          const pp = best.pp_avg || 0;
-          const current = progress.current_result ? (progress.current_result.tg_avg || progress.current_result.batched_throughput || 0) : 0;
-          if (tg > 0 || current > 0) {
-            let throughputHtml = "";
-            if (tg > 0) throughputHtml += `Best: ${tg.toFixed(1)} tok/s`;
-            if (pp > 0 && tg > 0) throughputHtml += ` | PP: ${pp.toFixed(1)} tok/s`;
-            if (current > 0) throughputHtml += ` | Current: ${current.toFixed(1)} tok/s`;
-            throughputEl.innerHTML = throughputHtml;
-          }
-        }
-        
-        // Update details with elapsed time
-        if (detailsEl && progress.elapsed_sec > 0) {
-          detailsEl.textContent = `Elapsed: ${Math.round(progress.elapsed_sec)}s`;
-        }
-        
-      } catch (err) {
-        // Ignore polling errors
-      }
-    }
-    
     try {
       // Build request body
       const requestBody = {
@@ -3139,20 +3087,37 @@ content.querySelectorAll('.panel-section h3').forEach(h3 => {
         signal: abortController.signal,
       });
 
-      // Start real progress polling for deep sweep
-      await pollProgress();
-      progressInterval = setInterval(pollProgress, 1500);
+      // Connect to SSE progress stream for deep sweep
+      let closeProgressStream = null;
+      let streamCompleted = false;
+      let finalProgress = null;
+      
+      const ui = {
+        progressText, progressPctEl, etaEl, progressBar,
+        phaseBadgesEl, currentConfigEl, throughputEl, detailsEl
+      };
+      
+      closeProgressStream = connectProgressStream(modelName, ui, (progress) => {
+        streamCompleted = true;
+        finalProgress = progress;
+      });
 
-      if (progressInterval) {
-        clearInterval(progressInterval);
+      const resp = await fetchPromise;
+      
+      // Wait for SSE stream to complete
+      if (!streamCompleted) {
+        // Fallback: wait a bit for stream to complete
+        await new Promise(resolve => setTimeout(resolve, 500));
       }
       
-      // Final progress poll
-      await pollProgress();
+      // Clean up SSE connection if still open
+      if (closeProgressStream) {
+        closeProgressStream();
+      }
       
-      const result = await response.json();
+      const result = await resp.json();
 
-      if (!response.ok) {
+      if (!resp.ok) {
         throw new Error(result.error || "Deep sweep failed");
       }
 
@@ -3186,8 +3151,9 @@ content.querySelectorAll('.panel-section h3').forEach(h3 => {
       }
 
     } catch (err) {
-      if (progressInterval) {
-        clearInterval(progressInterval);
+      // Clean up SSE connection on error
+      if (closeProgressStream) {
+        closeProgressStream();
       }
 
       console.error("Deep sweep failed", err);
@@ -3209,6 +3175,11 @@ content.querySelectorAll('.panel-section h3').forEach(h3 => {
         alert(`Deep sweep failed: ${err.message}`);
       }
     } finally {
+      // Ensure SSE connection is closed
+      if (closeProgressStream) {
+        closeProgressStream();
+      }
+      
       if (btn) {
         btn.disabled = false;
         btn.textContent = "[Deep Sweep] Deep Sweep (Batched Bench)";
