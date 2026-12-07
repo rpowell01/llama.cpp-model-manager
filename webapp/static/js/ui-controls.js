@@ -4376,20 +4376,20 @@ async function showProxyMetrics(model) {
   }
   
   function renderMetricsTab(metrics, raw) {
-    // Key metrics to highlight
+    // Key metrics to highlight with tooltips
     const keyMetrics = [
-      { key: 'llamacpp:prompt_tokens_total', label: 'Prompt Tokens Total', format: (v) => v.toLocaleString() },
-      { key: 'llamacpp:prompt_tokens_cached_total', label: 'Cached Prompt Tokens', format: (v) => v.toLocaleString() },
-      { key: 'llamacpp:tokens_predicted_total', label: 'Predicted Tokens Total', format: (v) => v.toLocaleString() },
-      { key: 'llamacpp:prompt_seconds_total', label: 'Prompt Processing Time (s)', format: (v) => v.toFixed(2) },
-      { key: 'llamacpp:tokens_predicted_seconds_total', label: 'Generation Time (s)', format: (v) => v.toFixed(2) },
-      { key: 'llamacpp:n_decode_total', label: 'Decode Calls', format: (v) => v.toLocaleString() },
-      { key: 'llamacpp:n_tokens_max', label: 'Max Sequence Length', format: (v) => v.toLocaleString() },
-      { key: 'llamacpp:spec_decode_num_draft_tokens_total', label: 'Speculative Draft Tokens', format: (v) => v.toLocaleString() },
-      { key: 'llamacpp:spec_decode_num_accepted_tokens_total', label: 'Speculative Accepted Tokens', format: (v) => v.toLocaleString() },
-      { key: 'llamacpp:requests_processing', label: 'Requests Processing', format: (v) => v.toFixed(0) },
-      { key: 'llamacpp:requests_deferred', label: 'Requests Deferred', format: (v) => v.toFixed(0) },
-      { key: 'llamacpp:n_busy_slots_per_decode', label: 'Busy Slots per Decode', format: (v) => v.toFixed(2) },
+      { key: 'llamacpp:prompt_tokens_total', label: 'Prompt Tokens Total', format: (v) => v.toLocaleString(), tooltip: 'Total number of prompt tokens processed by the model since proxy start' },
+      { key: 'llamacpp:prompt_tokens_cached_total', label: 'Cached Prompt Tokens', format: (v) => v.toLocaleString(), tooltip: 'Total prompt tokens served from KV cache (reused from previous requests)' },
+      { key: 'llamacpp:tokens_predicted_total', label: 'Predicted Tokens Total', format: (v) => v.toLocaleString(), tooltip: 'Total number of generated/predicted tokens since proxy start' },
+      { key: 'llamacpp:prompt_seconds_total', label: 'Prompt Processing Time (s)', format: (v) => v.toFixed(2), tooltip: 'Cumulative time spent processing prompt tokens (prefill phase) in seconds' },
+      { key: 'llamacpp:tokens_predicted_seconds_total', label: 'Generation Time (s)', format: (v) => v.toFixed(2), tooltip: 'Cumulative time spent generating tokens (decode phase) in seconds' },
+      { key: 'llamacpp:n_decode_total', label: 'Decode Calls', format: (v) => v.toLocaleString(), tooltip: 'Total number of decode iterations (forward passes) performed' },
+      { key: 'llamacpp:n_tokens_max', label: 'Max Sequence Length', format: (v) => v.toLocaleString(), tooltip: 'Maximum sequence length (in tokens) observed across all requests' },
+      { key: 'llamacpp:spec_decode_num_draft_tokens_total', label: 'Speculative Draft Tokens', format: (v) => v.toLocaleString(), tooltip: 'Total speculative draft tokens proposed by draft model (speculative decoding)' },
+      { key: 'llamacpp:spec_decode_num_accepted_tokens_total', label: 'Speculative Accepted Tokens', format: (v) => v.toLocaleString(), tooltip: 'Total speculative draft tokens accepted by target model (speculative decoding)' },
+      { key: 'llamacpp:requests_processing', label: 'Requests Processing', format: (v) => v.toFixed(0), tooltip: 'Number of requests currently being processed (active decode)' },
+      { key: 'llamacpp:requests_deferred', label: 'Requests Deferred', format: (v) => v.toFixed(0), tooltip: 'Number of requests waiting in queue (deferred due to slot pressure)' },
+      { key: 'llamacpp:n_busy_slots_per_decode', label: 'Busy Slots per Decode', format: (v) => v.toFixed(2), tooltip: 'Average number of busy KV cache slots per decode step (slot utilization)' },
     ];
     
     let html = `
@@ -4411,9 +4411,33 @@ async function showProxyMetrics(model) {
       if (metricData && metricData.length > 0) {
         value = km.format(metricData[0].value);
       }
+      const tooltip = km.tooltip ? `
+        <div class="metric-tooltip" style="
+          position: absolute;
+          bottom: 100%;
+          left: 50%;
+          transform: translateX(-50%);
+          margin-bottom: 8px;
+          padding: 0.5rem 0.75rem;
+          background: var(--surface);
+          color: var(--text);
+          border: 1px solid var(--surface3);
+          border-radius: 6px;
+          font-size: 0.75rem;
+          line-height: 1.4;
+          white-space: normal;
+          max-width: 280px;
+          z-index: 10;
+          box-shadow: 0 4px 12px rgba(0,0,0,0.3);
+          opacity: 0;
+          visibility: hidden;
+          transition: opacity 0.15s ease, visibility 0.15s ease;
+          pointer-events: none;
+        ">${he(km.tooltip)}</div>
+      ` : '';
       html += `
-        <div style="background: var(--surface2); border-radius: 8px; padding: 1rem; border: 1px solid var(--surface3);">
-          <div style="font-size: 0.75rem; color: var(--text2); text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 0.25rem;">${he(km.label)}</div>
+        <div class="metric-card" style="background: var(--surface2); border-radius: 8px; padding: 1rem; border: 1px solid var(--surface3); position: relative;">
+          <div style="font-size: 0.75rem; color: var(--text2); text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 0.25rem;">${he(km.label)}${tooltip}</div>
           <div style="font-size: 1.5rem; font-weight: 600; color: var(--text); font-family: monospace;">${he(value)}</div>
         </div>
       `;
@@ -4665,6 +4689,35 @@ async function showProxyMetrics(model) {
   // Create modal
   const modalHtml = `
     <div id="proxy-metrics-modal" class="modal-overlay" style="display: flex; position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.5); z-index: 1500; align-items: center; justify-content: center;" aria-hidden="false">
+      <style>
+        /* Tooltip styles for metric cards */
+        .metric-tooltip {
+          position: absolute;
+          bottom: 100%;
+          left: 50%;
+          transform: translateX(-50%);
+          margin-bottom: 8px;
+          padding: 0.5rem 0.75rem;
+          background: var(--surface);
+          color: var(--text);
+          border: 1px solid var(--surface3);
+          border-radius: 6px;
+          font-size: 0.75rem;
+          line-height: 1.4;
+          white-space: normal;
+          max-width: 280px;
+          z-index: 10;
+          box-shadow: 0 4px 12px rgba(0,0,0,0.3);
+          opacity: 0;
+          visibility: hidden;
+          transition: opacity 0.15s ease, visibility 0.15s ease;
+          pointer-events: none;
+        }
+        .metric-card:hover .metric-tooltip {
+          opacity: 1;
+          visibility: visible;
+        }
+      </style>
       <div class="modal-content" style="background: var(--surface); border: 1px solid var(--surface2); border-radius: 12px; max-width: 1100px; width: 95%; height: 85vh; max-height: 85vh; overflow: hidden; padding: 1.5rem; box-shadow: 0 8px 32px rgba(0,0,0,0.3); display: flex; flex-direction: column;">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; flex-wrap: wrap; gap: 0.5rem;">
           <div style="display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap;">
