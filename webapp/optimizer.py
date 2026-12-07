@@ -1035,8 +1035,11 @@ class BenchmarkOptimizer:
         config_list: List[Dict[str, Any]], 
         max_duration_sec: int = 100,
         optimization_target: str = 'balanced',
-        progress_callback: Optional[Callable[[int, int, Dict[str, Any], Optional[Dict[str, Any]]], None]] = None
-    ) -> List[Dict[str, Any]]:
+        progress_callback: Optional[Callable[[int, int, Dict[str, Any], Optional[Dict[str, Any]]], None]] = None,
+        hardware_info: Optional[Dict[str, Any]] = None,
+        model_info: Optional[Dict[str, Any]] = None,
+        cache_key: Optional[str] = None,
+    ) -> Dict[str, Any]:
         """
         Run benchmark sweep across multiple configurations.
         
@@ -1045,9 +1048,13 @@ class BenchmarkOptimizer:
             config_list: List of configuration dictionaries to test
             max_duration_sec: Maximum time to spend on benchmarking
             progress_callback: Optional callback(current_idx, total_configs, current_config, current_result)
+            hardware_info: Hardware info for cache saving on cancellation
+            model_info: Model info for cache saving on cancellation
+            cache_key: Cache key for saving partial results on cancellation
             
         Returns:
-            List of benchmark result dictionaries
+            Dictionary with 'results' (List[Dict]), 'cancelled' (bool), 
+            'completed_configs' (int), 'total_configs' (int), 'best_result' (Dict)
         """
         if not os.path.exists(model_path):
             raise FileNotFoundError(f"Model file not found: {model_path}")
@@ -1067,6 +1074,7 @@ class BenchmarkOptimizer:
         
         # Initialize best_result to handle empty config_list
         best_result = None
+        cancelled = False
         
         try:
             # Initialize progress tracking
@@ -1085,6 +1093,7 @@ class BenchmarkOptimizer:
                 # Check for cancellation before starting
                 if self._cancel_requested:
                     log.info(f"Benchmark sweep cancelled before configuration {i+1}")
+                    cancelled = True
                     break
                 
                 # Update progress - starting this config
@@ -1178,6 +1187,7 @@ class BenchmarkOptimizer:
                 # Check if cancelled during run
                 if self._cancel_requested:
                     log.info(f"Configuration {i+1} cancelled during execution")
+                    cancelled = True
                     break
 
                 # Extract key metrics for optimization
@@ -1277,8 +1287,40 @@ class BenchmarkOptimizer:
             if progress_callback:
                 progress_callback(len(config_list), len(config_list), {}, best_result if best_result and best_result.get("success", False) else None)
             
-            return results
+            result_dict = {
+                "results": results,
+                "cancelled": cancelled,
+                "completed_configs": len(results),
+                "total_configs": len(config_list),
+                "best_result": best_result,
+            }
+            return result_dict
         finally:
+            # If cancelled, save partial results to cache
+            if cancelled and hardware_info is not None and cache_key is not None:
+                log.info(f"Saving partial results to cache after cancellation: {len(results)} configs completed")
+                partial_result = {
+                    "optimal_settings": best_result.get("config", {}) if best_result else {},
+                    "benchmark_results": results,
+                    "hardware_info": hardware_info,
+                    "model_info": model_info or {},
+                    "cache_key": cache_key,
+                    "optimization_target": optimization_target,
+                    "cancelled": True,
+                    "completed_configs": len(results),
+                    "total_configs": len(config_list),
+                    "llama_cpp_version": self._get_llama_cpp_version(),
+                    "gpu_driver_version": self._get_gpu_driver_version(hardware_info),
+                }
+                try:
+                    self._save_to_cache(cache_key, partial_result, hardware_info)
+                except Exception as e:
+                    log.warning(f"Failed to save partial results to cache: {e}")
+            
+            elapsed = time.time() - start_time
+            log.info(f"Benchmark sweep {'cancelled' if cancelled else 'completed'}: {len(results)} configurations tested "
+                    f"(elapsed: {time.time() - start_time:.1f}s)")
+            
             _clear_benchmark_progress(model_path)
 
 
@@ -1816,6 +1858,7 @@ class BenchmarkOptimizer:
             # Initialize best_result to handle empty run_configs
             best_result = None
             config_index = 0
+            cancelled = False
             
             for ctx_idx, ctx in enumerate(sorted_ctx_sizes):
                 ctx_configs = configs_by_ctx[ctx]
@@ -1922,6 +1965,7 @@ class BenchmarkOptimizer:
                     # Check for cancellation before starting
                     if self._cancel_requested:
                         log.info(f"Deep sweep cancelled before run {config_index+1}")
+                        cancelled = True
                         break
                     
                     if max_duration_sec > 0 and elapsed >= max_duration_sec:
@@ -1961,6 +2005,7 @@ class BenchmarkOptimizer:
                     # Check if cancelled during run
                     if self._cancel_requested:
                         log.info(f"Deep sweep run {config_index+1} cancelled during execution")
+                        cancelled = True
                         break
                     
                     # Result contains aggregated metrics from sweep
@@ -2020,6 +2065,7 @@ class BenchmarkOptimizer:
                 
                 # Check for break conditions after each ctx group
                 if self._cancel_requested:
+                    cancelled = True
                     break
                 if max_duration_sec > 0 and (time.time() - start_time) >= max_duration_sec:
                     break
@@ -2095,31 +2141,55 @@ class BenchmarkOptimizer:
                 "all_results": all_results,
                 "sweep_config": sweep_config,
                 "ctx_groups": sorted_ctx_sizes,
+                "cancelled": cancelled,
+                "completed_configs": config_index,
             }
             
-            log.info(f"Deep sweep completed in {elapsed:.1f}s: "
+            log.info(f"Deep sweep {'cancelled' if cancelled else 'completed'} in {elapsed:.1f}s: "
                     f"{summary['completed_runs']}/{summary['total_runs']} successful, "
                     f"best: {best_config} (score: {best_score:.1f})")
             
             # Save results to cache so they persist for later UI display
+            cache_key = self._generate_cache_key(model_path, hardware_info, optimization_target)
             cache_result = {
                 "optimal_settings": best_config,
                 "benchmark_results": all_results,
                 "hardware_info": hardware_info,
                 "model_info": model_info,
-                "cache_key": self._generate_cache_key(model_path, hardware_info, optimization_target),
+                "cache_key": cache_key,
                 "optimization_target": optimization_target,
                 "llama_cpp_version": self._get_llama_cpp_version(),
                 "gpu_driver_version": self._get_gpu_driver_version(hardware_info),
+                "cancelled": cancelled,
+                "completed_configs": config_index,
+                "total_configs": len(run_configs),
             }
-            self._save_to_cache(
-                self._generate_cache_key(model_path, hardware_info, optimization_target),
-                cache_result,
-                hardware_info
-            )
+            self._save_to_cache(cache_key, cache_result, hardware_info)
             
             return summary
         finally:
+            # If cancelled, save partial results to cache
+            if cancelled:
+                log.info(f"Saving partial deep sweep results to cache after cancellation: {len(all_results)} configs completed")
+                cache_key = self._generate_cache_key(model_path, hardware_info, optimization_target)
+                partial_result = {
+                    "optimal_settings": best_config,
+                    "benchmark_results": all_results,
+                    "hardware_info": hardware_info,
+                    "model_info": model_info,
+                    "cache_key": cache_key,
+                    "optimization_target": optimization_target,
+                    "cancelled": True,
+                    "completed_configs": config_index,
+                    "total_configs": len(run_configs),
+                    "llama_cpp_version": self._get_llama_cpp_version(),
+                    "gpu_driver_version": self._get_gpu_driver_version(hardware_info),
+                }
+                try:
+                    self._save_to_cache(cache_key, partial_result, hardware_info)
+                except Exception as e:
+                    log.warning(f"Failed to save partial deep sweep results to cache: {e}")
+            
             _clear_benchmark_progress(model_path)
             # Unregister this optimizer instance
             _unregister_optimizer(model_path)
@@ -2658,18 +2728,21 @@ class BenchmarkOptimizer:
             new_benchmarks_run = len(missing_configs) > 0
             
             # Run benchmark sweep ONLY for missing configurations
-            new_benchmark_results = []
+            sweep_result = {"results": [], "cancelled": False, "completed_configs": 0, "total_configs": len(missing_configs), "best_result": None}
             if missing_configs:
                 try:
-                    new_benchmark_results = self.run_benchmark_sweep(
+                    sweep_result = self.run_benchmark_sweep(
                         model_path, missing_configs, max_duration_sec, optimization_target,
-                        progress_callback=progress_callback
+                        progress_callback=progress_callback,
+                        hardware_info=hardware_info,
+                        model_info=model_info,
+                        cache_key=cache_key,
                     )
                 except Exception as e:
                     log.warning(f"Benchmark sweep failed with exception: {e}. Using cached results only.")
                     # If we have cached results, use them; otherwise fall back
                     if cached_benchmark_results:
-                        new_benchmark_results = []
+                        sweep_result = {"results": [], "cancelled": False, "completed_configs": 0, "total_configs": len(missing_configs), "best_result": None}
                     else:
                         # No cached results - fall back to heuristic
                         heuristic_settings = compute_optimal_settings(self._sanitize_hardware_info(hardware_info), model_info)
@@ -2703,8 +2776,63 @@ class BenchmarkOptimizer:
                         log.info(f"Optimization completed for {model_path} (via fallback, elapsed: {elapsed:.1f}s)")
                         return result
             
+            new_benchmark_results = sweep_result.get("results", [])
+            cancelled = sweep_result.get("cancelled", False)
+            
             # Combine cached + new results
             all_benchmark_results = cached_benchmark_results + new_benchmark_results
+            
+            # If cancelled, skip phase 2 and return partial results
+            if cancelled:
+                log.info(f"Optimization cancelled, returning partial results ({len(new_benchmark_results)} new configs completed)")
+                # Select optimal from what we have (cached + partial new)
+                optimal_config = self.select_optimal_config(
+                    all_benchmark_results, optimization_target
+                )
+                
+                successful_results = [r for r in all_benchmark_results if r.get("success", False)]
+                if not optimal_config or not successful_results:
+                    log.warning("No successful benchmark results, falling back to heuristic settings")
+                    optimal_config = compute_optimal_settings(self._sanitize_hardware_info(hardware_info), model_info)
+                    if "gpu_layers" in optimal_config:
+                        optimal_config["n_gpu_layers"] = optimal_config.pop("gpu_layers")
+                
+                # Create and return result with partial results
+                result = {
+                    "optimal_settings": optimal_config,
+                    "benchmark_results": all_benchmark_results,
+                    "hardware_info": hardware_info,
+                    "model_info": model_info,
+                    "cache_key": cache_key,
+                    "optimization_target": optimization_target,
+                    "new_benchmarks_run": new_benchmarks_run,
+                    "cancelled": True,
+                    "completed_configs": len(cached_benchmark_results) + sweep_result.get("completed_configs", 0),
+                    "total_configs": len(cached_benchmark_results) + sweep_result.get("total_configs", len(missing_configs)),
+                    "llama_cpp_version": self._get_llama_cpp_version(),
+                    "gpu_driver_version": self._get_gpu_driver_version(hardware_info),
+                }
+                
+                # Save partial results to cache
+                self._save_to_cache(cache_key, result, hardware_info)
+                
+                # Final progress update for overall optimization
+                elapsed = time.time() - start_time
+                _set_benchmark_progress(model_path, {
+                    "phase": "cancelled",
+                    "current_config_index": len(all_benchmark_results),
+                    "total_configs": len(all_benchmark_results),
+                    "current_config": {},
+                    "current_result": None,
+                    "best_result": optimal_config,
+                    "start_time": start_time,
+                    "elapsed_sec": elapsed,
+                })
+                if progress_callback:
+                    progress_callback(len(all_benchmark_results), len(all_benchmark_results), {}, optimal_config)
+                
+                log.info(f"Optimization cancelled for {model_path} ({len(all_benchmark_results)} total benchmark results, elapsed: {elapsed:.1f}s)")
+                return result
             
             # Check if any successful cached results are missing phase 2 (batched_bench) data
             # This can happen when phase 1 completed but phase 2 failed or wasn't run
