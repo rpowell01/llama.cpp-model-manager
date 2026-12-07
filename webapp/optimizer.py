@@ -695,18 +695,6 @@ class BenchmarkOptimizer:
         log.info(f"Starting benchmark sweep with {len(config_list)} configurations "
                 f"(max {max_duration_sec}s)")
         
-        # Initialize progress tracking
-        _set_benchmark_progress(model_path, {
-            "phase": "benchmarking",
-            "current_config_index": 0,
-            "total_configs": len(config_list),
-            "current_config": {},
-            "current_result": None,
-            "best_result": None,
-            "start_time": start_time,
-            "elapsed_sec": 0,
-        })
-        
         def cancel_callback():
             """Callback to signal cancellation to the runner."""
             self._cancel_requested = True
@@ -715,6 +703,18 @@ class BenchmarkOptimizer:
         best_result = None
         
         try:
+            # Initialize progress tracking
+            _set_benchmark_progress(model_path, {
+                "phase": "benchmarking",
+                "current_config_index": 0,
+                "total_configs": len(config_list),
+                "current_config": {},
+                "current_result": None,
+                "best_result": None,
+                "start_time": start_time,
+                "elapsed_sec": 0,
+            })
+            
             for i, config in enumerate(config_list):
                 # Check for cancellation before starting
                 if self._cancel_requested:
@@ -2149,190 +2149,190 @@ class BenchmarkOptimizer:
         # Register this optimizer instance for cancellation support
         _register_optimizer(model_path, self)
         
-        # Get hardware and model info (call once and reuse)
-        hardware_info = get_hardware_info()
-         
-        # Extract model info for cache key and config generation
-        model_info = {}
         try:
-            model_stat = os.stat(model_path)
-            model_info["file_size_gb"] = round(model_stat.st_size / (1024**3), 2)
-            model_info["file_path"] = model_path
-            # Try to get context size from model filename or metadata
-            # This is a simplified approach - in practice might need to parse model
-            model_info["ctx_size"] = 4096  # default
-        except OSError:
-            model_info["file_size_gb"] = 0
-            model_info["file_path"] = model_path
-            model_info["ctx_size"] = 4096
+            # Get hardware and model info (call once and reuse)
+            hardware_info = get_hardware_info()
          
-        # Generate cache key (model + hardware + optimization target, NOT duration for incremental caching)
-        cache_key = self._generate_cache_key(model_path, hardware_info, optimization_target)
+            # Extract model info for cache key and config generation
+            model_info = {}
+            try:
+                model_stat = os.stat(model_path)
+                model_info["file_size_gb"] = round(model_stat.st_size / (1024**3), 2)
+                model_info["file_path"] = model_path
+                # Try to get context size from model filename or metadata
+                # This is a simplified approach - in practice might need to parse model
+                model_info["ctx_size"] = 4096  # default
+            except OSError:
+                model_info["file_size_gb"] = 0
+                model_info["file_path"] = model_path
+                model_info["ctx_size"] = 4096
          
-        # Try to load from cache first (but don't return early - we want incremental runs)
-        cached_result = self._load_from_cache(cache_key, hardware_info)
-        cached_benchmark_results = []
-        if cached_result is not None and cached_result.get("benchmark_results"):
-            cached_benchmark_results = cached_result["benchmark_results"]
-            log.info(f"Loaded {len(cached_benchmark_results)} cached benchmark results for {model_path}")
+            # Generate cache key (model + hardware + optimization target, NOT duration for incremental caching)
+            cache_key = self._generate_cache_key(model_path, hardware_info, optimization_target)
          
-        log.info(f"Starting optimization for {model_path}")
+            # Try to load from cache first (but don't return early - we want incremental runs)
+            cached_result = self._load_from_cache(cache_key, hardware_info)
+            cached_benchmark_results = []
+            if cached_result is not None and cached_result.get("benchmark_results"):
+                cached_benchmark_results = cached_result["benchmark_results"]
+                log.info(f"Loaded {len(cached_benchmark_results)} cached benchmark results for {model_path}")
          
-        # Generate configuration combinations
-        config_list = self.generate_config_combinations(hardware_info, model_info)
+            log.info(f"Starting optimization for {model_path}")
          
-        # Check for empty config list - fall back to heuristic immediately
-        if not config_list:
-            log.warning("No benchmark configurations generated, falling back to heuristic settings")
-            heuristic_settings = compute_optimal_settings(self._sanitize_hardware_info(hardware_info), model_info)
-            # Convert to BenchmarkConfig-compatible keys
-            if "gpu_layers" in heuristic_settings:
-                heuristic_settings["n_gpu_layers"] = heuristic_settings.pop("gpu_layers")
+            # Generate configuration combinations
+            config_list = self.generate_config_combinations(hardware_info, model_info)
+         
+            # Check for empty config list - fall back to heuristic immediately
+            if not config_list:
+                log.warning("No benchmark configurations generated, falling back to heuristic settings")
+                heuristic_settings = compute_optimal_settings(self._sanitize_hardware_info(hardware_info), model_info)
+                # Convert to BenchmarkConfig-compatible keys
+                if "gpu_layers" in heuristic_settings:
+                    heuristic_settings["n_gpu_layers"] = heuristic_settings.pop("gpu_layers")
+                result = {
+                    "optimal_settings": heuristic_settings,
+                    "benchmark_results": cached_benchmark_results,  # Preserve any cached results
+                    "hardware_info": hardware_info,
+                    "model_info": model_info,
+                    "cache_key": cache_key,
+                    "optimization_target": optimization_target,
+                    "fallback_reason": "no_configurations_generated"
+                }
+                
+                # Save to cache to prevent repeated attempts
+                self._save_to_cache(cache_key, result, hardware_info)
+                
+                log.info(f"Optimization completed for {model_path} (via fallback: no configurations)")
+                return result
+            
+            # Find which configs from config_list are missing from cached results
+            def config_to_key(config: Dict[str, Any]) -> str:
+                """Create a comparable key for a config dict."""
+                # Only compare benchmark-relevant parameters
+                relevant_keys = {
+                    "n_gpu_layers", "batch_size", "ubatch_size", "threads", "threads_batch",
+                    "cache_type_k", "cache_type_v", "flash_attn", "ctx_size", "parallel",
+                    "numa", "numa_value", "cpu_affinity", "cpu_strict",
+                    "spec_type", "spec_draft_n_max", "spec_ngram_size_n", "spec_ngram_size_m",
+                    "spec_draft_p_split", "swa_full",
+                    "n_prompt"
+                }
+                filtered = {k: v for k, v in config.items() if k in relevant_keys}
+                return str(sorted(filtered.items()))
+            
+            # Build set of cached config keys (ONLY successful results count as valid)
+            cached_config_keys = set()
+            for r in cached_benchmark_results:
+                if r.get("success", False):
+                    config_key = config_to_key(r.get("config", {}))
+                    cached_config_keys.add(config_key)
+                else:
+                    log.debug(f"Skipping failed cached config: {config_to_key(r.get('config', {}))}")
+            
+            # Find missing configs
+            missing_configs = []
+            for config in config_list:
+                if config_to_key(config) not in cached_config_keys:
+                    missing_configs.append(config)
+            
+            log.info(f"Configurations: {len(config_list)} total, {len(cached_benchmark_results)} cached, {len(missing_configs)} missing")
+            
+            # Track if we ran new benchmarks
+            new_benchmarks_run = len(missing_configs) > 0
+            
+            # Run benchmark sweep ONLY for missing configurations
+            new_benchmark_results = []
+            if missing_configs:
+                try:
+                    new_benchmark_results = self.run_benchmark_sweep(
+                        model_path, missing_configs, max_duration_sec, optimization_target,
+                        progress_callback=progress_callback
+                    )
+                except Exception as e:
+                    log.warning(f"Benchmark sweep failed with exception: {e}. Using cached results only.")
+                    # If we have cached results, use them; otherwise fall back
+                    if cached_benchmark_results:
+                        new_benchmark_results = []
+                    else:
+                        # No cached results - fall back to heuristic
+                        heuristic_settings = compute_optimal_settings(self._sanitize_hardware_info(hardware_info), model_info)
+                        if "gpu_layers" in heuristic_settings:
+                            heuristic_settings["n_gpu_layers"] = heuristic_settings.pop("gpu_layers")
+                        result = {
+                            "optimal_settings": heuristic_settings,
+                            "benchmark_results": [],
+                            "hardware_info": hardware_info,
+                            "model_info": model_info,
+                            "cache_key": cache_key,
+                            "optimization_target": optimization_target,
+                            "fallback_reason": str(e)
+                        }
+                        self._save_to_cache(cache_key, result, hardware_info)
+                        log.info(f"Optimization completed for {model_path} (via fallback)")
+                        return result
+            
+            # Combine cached + new results
+            all_benchmark_results = cached_benchmark_results + new_benchmark_results
+            
+            # Check if any successful cached results are missing phase 2 (batched_bench) data
+            # This can happen when phase 1 completed but phase 2 failed or wasn't run
+            missing_phase2_configs = []
+            for r in all_benchmark_results:
+                if r.get("success", False) and "batched_bench" not in r:
+                    missing_phase2_configs.append(r.get("config", {}))
+            
+            # Run phase 2 for configs missing batched bench data
+            if missing_phase2_configs:
+                log.info(f"Phase 2: Running llama-batched-bench for {len(missing_phase2_configs)} configs missing phase 2 data")
+                try:
+                    phase2_results = self._run_batched_bench_phase(
+                        model_path, 
+                        [r for r in all_benchmark_results if r.get("success", False) and "batched_bench" not in r],
+                        max_duration_sec, 
+                        optimization_target
+                    )
+                    # Merge phase 2 results into all_benchmark_results
+                    for i, r in enumerate(all_benchmark_results):
+                        if r.get("success", False) and "batched_bench" not in r and i < len(phase2_results):
+                            r["batched_bench"] = phase2_results[i]
+                except Exception as e:
+                    log.warning(f"Phase 2 (catch-up) failed: {e}")
+            
+            # Select optimal configuration from ALL results (cached + new)
+            optimal_config = self.select_optimal_config(
+                all_benchmark_results, optimization_target
+            )
+            
+            # If no successful results, fall back to heuristic settings
+            successful_results = [r for r in all_benchmark_results if r.get("success", False)]
+            if not optimal_config or not successful_results:
+                log.warning("No successful benchmark results, falling back to heuristic settings")
+                optimal_config = compute_optimal_settings(self._sanitize_hardware_info(hardware_info), model_info)
+                # Convert to BenchmarkConfig-compatible keys
+                if "gpu_layers" in optimal_config:
+                    optimal_config["n_gpu_layers"] = optimal_config.pop("gpu_layers")
+            else:
+                log.info(f"Selected optimal config from {len(successful_results)} successful results")
+        
+            # Create and return result with all historical results
             result = {
-                "optimal_settings": heuristic_settings,
-                "benchmark_results": cached_benchmark_results,  # Preserve any cached results
+                "optimal_settings": optimal_config,
+                "benchmark_results": all_benchmark_results,
                 "hardware_info": hardware_info,
                 "model_info": model_info,
                 "cache_key": cache_key,
                 "optimization_target": optimization_target,
-                "fallback_reason": "no_configurations_generated"
+                "new_benchmarks_run": new_benchmarks_run,
             }
             
-            # Save to cache to prevent repeated attempts
+            # Save to cache with all historical results
             self._save_to_cache(cache_key, result, hardware_info)
             
-            log.info(f"Optimization completed for {model_path} (via fallback: no configurations)")
-            _unregister_optimizer(model_path)
+            log.info(f"Optimization completed for {model_path} ({len(all_benchmark_results)} total benchmark results, new_run: {new_benchmarks_run})")
             return result
-         
-        # Find which configs from config_list are missing from cached results
-        def config_to_key(config: Dict[str, Any]) -> str:
-            """Create a comparable key for a config dict."""
-            # Only compare benchmark-relevant parameters
-            relevant_keys = {
-                "n_gpu_layers", "batch_size", "ubatch_size", "threads", "threads_batch",
-                "cache_type_k", "cache_type_v", "flash_attn", "ctx_size", "parallel",
-                "numa", "numa_value", "cpu_affinity", "cpu_strict",
-                "spec_type", "spec_draft_n_max", "spec_ngram_size_n", "spec_ngram_size_m",
-                "spec_draft_p_split", "swa_full",
-                "n_prompt"
-            }
-            filtered = {k: v for k, v in config.items() if k in relevant_keys}
-            return str(sorted(filtered.items()))
-        
-        # Build set of cached config keys (ONLY successful results count as valid)
-        cached_config_keys = set()
-        for r in cached_benchmark_results:
-            if r.get("success", False):
-                config_key = config_to_key(r.get("config", {}))
-                cached_config_keys.add(config_key)
-            else:
-                log.debug(f"Skipping failed cached config: {config_to_key(r.get('config', {}))}")
-        
-        # Find missing configs
-        missing_configs = []
-        for config in config_list:
-            if config_to_key(config) not in cached_config_keys:
-                missing_configs.append(config)
-        
-        log.info(f"Configurations: {len(config_list)} total, {len(cached_benchmark_results)} cached, {len(missing_configs)} missing")
-        
-        # Track if we ran new benchmarks
-        new_benchmarks_run = len(missing_configs) > 0
-        
-        # Run benchmark sweep ONLY for missing configurations
-        new_benchmark_results = []
-        if missing_configs:
-            try:
-                new_benchmark_results = self.run_benchmark_sweep(
-                    model_path, missing_configs, max_duration_sec, optimization_target,
-                    progress_callback=progress_callback
-                )
-            except Exception as e:
-                log.warning(f"Benchmark sweep failed with exception: {e}. Using cached results only.")
-                # If we have cached results, use them; otherwise fall back
-                if cached_benchmark_results:
-                    new_benchmark_results = []
-                else:
-                    # No cached results - fall back to heuristic
-                    heuristic_settings = compute_optimal_settings(self._sanitize_hardware_info(hardware_info), model_info)
-                    if "gpu_layers" in heuristic_settings:
-                        heuristic_settings["n_gpu_layers"] = heuristic_settings.pop("gpu_layers")
-                    result = {
-                        "optimal_settings": heuristic_settings,
-                        "benchmark_results": [],
-                        "hardware_info": hardware_info,
-                        "model_info": model_info,
-                        "cache_key": cache_key,
-                        "optimization_target": optimization_target,
-                        "fallback_reason": str(e)
-                    }
-                    self._save_to_cache(cache_key, result, hardware_info)
-                    log.info(f"Optimization completed for {model_path} (via fallback)")
-                    _unregister_optimizer(model_path)
-                    return result
-        
-        # Combine cached + new results
-        all_benchmark_results = cached_benchmark_results + new_benchmark_results
-        
-        # Check if any successful cached results are missing phase 2 (batched_bench) data
-        # This can happen when phase 1 completed but phase 2 failed or wasn't run
-        missing_phase2_configs = []
-        for r in all_benchmark_results:
-            if r.get("success", False) and "batched_bench" not in r:
-                missing_phase2_configs.append(r.get("config", {}))
-        
-        # Run phase 2 for configs missing batched bench data
-        if missing_phase2_configs:
-            log.info(f"Phase 2: Running llama-batched-bench for {len(missing_phase2_configs)} configs missing phase 2 data")
-            try:
-                phase2_results = self._run_batched_bench_phase(
-                    model_path, 
-                    [r for r in all_benchmark_results if r.get("success", False) and "batched_bench" not in r],
-                    max_duration_sec, 
-                    optimization_target
-                )
-                # Merge phase 2 results into all_benchmark_results
-                for i, r in enumerate(all_benchmark_results):
-                    if r.get("success", False) and "batched_bench" not in r and i < len(phase2_results):
-                        r["batched_bench"] = phase2_results[i]
-            except Exception as e:
-                log.warning(f"Phase 2 (catch-up) failed: {e}")
-        
-        # Select optimal configuration from ALL results (cached + new)
-        optimal_config = self.select_optimal_config(
-            all_benchmark_results, optimization_target
-        )
-        
-        # If no successful results, fall back to heuristic settings
-        successful_results = [r for r in all_benchmark_results if r.get("success", False)]
-        if not optimal_config or not successful_results:
-            log.warning("No successful benchmark results, falling back to heuristic settings")
-            optimal_config = compute_optimal_settings(self._sanitize_hardware_info(hardware_info), model_info)
-            # Convert to BenchmarkConfig-compatible keys
-            if "gpu_layers" in optimal_config:
-                optimal_config["n_gpu_layers"] = optimal_config.pop("gpu_layers")
-        else:
-            log.info(f"Selected optimal config from {len(successful_results)} successful results")
+        finally:
+            _unregister_optimizer(model_path)
     
-        # Create and return result with all historical results
-        result = {
-            "optimal_settings": optimal_config,
-            "benchmark_results": all_benchmark_results,
-            "hardware_info": hardware_info,
-            "model_info": model_info,
-            "cache_key": cache_key,
-            "optimization_target": optimization_target,
-            "new_benchmarks_run": new_benchmarks_run,
-        }
-        
-        # Save to cache with all historical results
-        self._save_to_cache(cache_key, result, hardware_info)
-        
-        log.info(f"Optimization completed for {model_path} ({len(all_benchmark_results)} total benchmark results, new_run: {new_benchmarks_run})")
-        _unregister_optimizer(model_path)
-        return result
-
     def run_single_benchmark(
         self,
         model_path: str,
@@ -2378,272 +2378,274 @@ class BenchmarkOptimizer:
         # Reset cancellation flag at start
         self._cancel_requested = False
         
-        # Filter current_config to only include valid llama-bench parameters
-        # llama-bench (regular) does NOT support: cache_reuse, cache_ram, swa_full, spec_type, spec_draft_n_max
-        # Those are only for llama-batched-bench / llama-server
-        valid_benchmark_params = {
-            "n_gpu_layers", "batch_size", "ubatch_size", "threads", "threads_batch",
-            "cache_type_k", "cache_type_v", "flash_attn",
-            "numa", "numa_value", "cpu_affinity", "cpu_strict",
-            "ctx_size", "parallel",
-            "n_prompt", "n_gen",
-        }
+        try:
+            # Filter current_config to only include valid llama-bench parameters
+            # llama-bench (regular) does NOT support: cache_reuse, cache_ram, swa_full, spec_type, spec_draft_n_max
+            # Those are only for llama-batched-bench / llama-server
+            valid_benchmark_params = {
+                "n_gpu_layers", "batch_size", "ubatch_size", "threads", "threads_batch",
+                "cache_type_k", "cache_type_v", "flash_attn",
+                "numa", "numa_value", "cpu_affinity", "cpu_strict",
+                "ctx_size", "parallel",
+                "n_prompt", "n_gen",
+            }
+            
+            filtered_config = {k: v for k, v in current_config.items() if k in valid_benchmark_params}
         
-        filtered_config = {k: v for k, v in current_config.items() if k in valid_benchmark_params}
-        
-        # Set defaults for any missing required parameters
-        defaults = {
-            "n_gpu_layers": 99,
-            "batch_size": 4096,
-            "ubatch_size": 1024,
-            "threads": 16,
-            "threads_batch": 16,
-            "cache_type_k": "q4_0",
-            "cache_type_v": "q4_0",
-            "flash_attn": "auto",
-            "numa": False,
-            "numa_value": "interleave",
-            "cpu_affinity": "auto",
-            "cpu_strict": False,
-            "ctx_size": 4096,
-            "parallel": 1,
-            "n_prompt": 512,
-            "n_gen": 128,
-        }
-        
-        # Apply defaults for missing values
-        for key, default_val in defaults.items():
-            if key not in filtered_config:
-                filtered_config[key] = default_val
-        
-        # Use timeout: 0 = no timeout (None), otherwise use max_duration_sec or 600s default
-        if max_duration_sec == 0:
-            filtered_config["timeout_sec"] = None
-        else:
-            filtered_config["timeout_sec"] = max_duration_sec if max_duration_sec > 0 else 600
-        filtered_config["repetitions"] = 3
-        
-        # Sweep prompt sizes for agentic coding (large context)
-        model_ctx = filtered_config.get("ctx_size", 4096)
-        prompt_sizes = [8192, 16384, 32768]
-        prompt_sizes = [p for p in prompt_sizes if p <= model_ctx]
-        if not prompt_sizes:
-            prompt_sizes = [min(model_ctx, 512)]
-        
-        log.info(f"Running single benchmark sweep for {model_path} with {len(prompt_sizes)} prompt sizes: {prompt_sizes}")
-        
-        all_benchmark_results = []
-        start_time = time.time()
-        
-        # Initialize progress tracking
-        _set_benchmark_progress(model_path, {
-            "phase": "benchmarking",
-            "current_config_index": 0,
-            "total_configs": len(prompt_sizes),
-            "current_config": {},
-            "current_result": None,
-            "best_result": None,
-            "start_time": start_time,
-            "elapsed_sec": 0,
-        })
-        
-        def cancel_callback():
-            """Callback to signal cancellation to the runner."""
-            self._cancel_requested = True
-        
-        # Run benchmark for each prompt size
-        for i, n_prompt in enumerate(prompt_sizes):
-            # Update progress - starting this config
-            elapsed = time.time() - start_time
-            current_config_with_prompt = {**filtered_config, "n_prompt": n_prompt}
+            # Set defaults for any missing required parameters
+            defaults = {
+                "n_gpu_layers": 99,
+                "batch_size": 4096,
+                "ubatch_size": 1024,
+                "threads": 16,
+                "threads_batch": 16,
+                "cache_type_k": "q4_0",
+                "cache_type_v": "q4_0",
+                "flash_attn": "auto",
+                "numa": False,
+                "numa_value": "interleave",
+                "cpu_affinity": "auto",
+                "cpu_strict": False,
+                "ctx_size": 4096,
+                "parallel": 1,
+                "n_prompt": 512,
+                "n_gen": 128,
+            }
+            
+            # Apply defaults for missing values
+            for key, default_val in defaults.items():
+                if key not in filtered_config:
+                    filtered_config[key] = default_val
+            
+            # Use timeout: 0 = no timeout (None), otherwise use max_duration_sec or 600s default
+            if max_duration_sec == 0:
+                filtered_config["timeout_sec"] = None
+            else:
+                filtered_config["timeout_sec"] = max_duration_sec if max_duration_sec > 0 else 600
+            filtered_config["repetitions"] = 3
+            
+            # Sweep prompt sizes for agentic coding (large context)
+            model_ctx = filtered_config.get("ctx_size", 4096)
+            prompt_sizes = [8192, 16384, 32768]
+            prompt_sizes = [p for p in prompt_sizes if p <= model_ctx]
+            if not prompt_sizes:
+                prompt_sizes = [min(model_ctx, 512)]
+            
+            log.info(f"Running single benchmark sweep for {model_path} with {len(prompt_sizes)} prompt sizes: {prompt_sizes}")
+            
+            all_benchmark_results = []
+            start_time = time.time()
+            
+            # Initialize progress tracking
             _set_benchmark_progress(model_path, {
                 "phase": "benchmarking",
-                "current_config_index": i,
+                "current_config_index": 0,
                 "total_configs": len(prompt_sizes),
-                "current_config": current_config_with_prompt,
+                "current_config": {},
                 "current_result": None,
-                "best_result": all_benchmark_results[0] if all_benchmark_results else None,
+                "best_result": None,
                 "start_time": start_time,
-                "elapsed_sec": elapsed,
+                "elapsed_sec": 0,
             })
-            if progress_callback:
-                progress_callback(i, len(prompt_sizes), current_config_with_prompt, None)
             
-            # Check for cancellation before starting
-            if self._cancel_requested:
-                log.info(f"Single benchmark cancelled before prompt size {n_prompt}")
-                break
+            def cancel_callback():
+                """Callback to signal cancellation to the runner."""
+                self._cancel_requested = True
             
-            bench_config = BenchmarkConfig(
-                model_path=model_path,
-                n_gpu_layers=filtered_config["n_gpu_layers"],
-                batch_size=filtered_config["batch_size"],
-                ubatch_size=filtered_config["ubatch_size"],
-                threads=filtered_config["threads"],
-                threads_batch=filtered_config["threads_batch"],
-                cache_type_k=filtered_config["cache_type_k"],
-                cache_type_v=filtered_config["cache_type_v"],
-                flash_attn=filtered_config["flash_attn"],
-                ctx_size=filtered_config["ctx_size"],
-                n_prompt=n_prompt,
-                n_gen=filtered_config.get("n_gen", 128),
-                repetitions=filtered_config["repetitions"],
-                timeout_sec=filtered_config["timeout_sec"],
-                numa=filtered_config.get("numa", False),
-                numa_value=filtered_config.get("numa_value", "interleave"),
-                cpu_affinity=filtered_config.get("cpu_affinity", "auto"),
-                cpu_strict=filtered_config.get("cpu_strict", False),
-                parallel=filtered_config.get("parallel", 1),
-            )
-            
-            runner = BenchmarkRunner(cancel_callback=cancel_callback)
-            self._active_runner = runner
-            try:
-                result = runner.run_llama_bench(model_path, {
-                    "n_gpu_layers": bench_config.n_gpu_layers,
-                    "batch_size": bench_config.batch_size,
-                    "ubatch_size": bench_config.ubatch_size,
-                    "threads": bench_config.threads,
-                    "threads_batch": bench_config.threads_batch,
-                    "cache_type_k": bench_config.cache_type_k,
-                    "cache_type_v": bench_config.cache_type_v,
-                    "flash_attn": bench_config.flash_attn,
-                    "ctx_size": bench_config.ctx_size,
-                    "n_prompt": bench_config.n_prompt,
-                    "n_gen": bench_config.n_gen,
-                    "repetitions": bench_config.repetitions,
-                    "timeout_sec": bench_config.timeout_sec,
-                    "numa": bench_config.numa,
-                    "numa_value": bench_config.numa_value,
-                    "cpu_affinity": bench_config.cpu_affinity,
-                    "cpu_strict": bench_config.cpu_strict,
-                    "parallel": bench_config.parallel,
+            # Run benchmark for each prompt size
+            for i, n_prompt in enumerate(prompt_sizes):
+                # Update progress - starting this config
+                elapsed = time.time() - start_time
+                current_config_with_prompt = {**filtered_config, "n_prompt": n_prompt}
+                _set_benchmark_progress(model_path, {
+                    "phase": "benchmarking",
+                    "current_config_index": i,
+                    "total_configs": len(prompt_sizes),
+                    "current_config": current_config_with_prompt,
+                    "current_result": None,
+                    "best_result": all_benchmark_results[0] if all_benchmark_results else None,
+                    "start_time": start_time,
+                    "elapsed_sec": elapsed,
                 })
-            except Exception as e:
-                self._active_runner = None
-                log.warning(f"Single benchmark for prompt size {n_prompt} failed: {e}")
-                all_benchmark_results.append({
+                if progress_callback:
+                    progress_callback(i, len(prompt_sizes), current_config_with_prompt, None)
+                
+                # Check for cancellation before starting
+                if self._cancel_requested:
+                    log.info(f"Single benchmark cancelled before prompt size {n_prompt}")
+                    break
+                
+                bench_config = BenchmarkConfig(
+                    model_path=model_path,
+                    n_gpu_layers=filtered_config["n_gpu_layers"],
+                    batch_size=filtered_config["batch_size"],
+                    ubatch_size=filtered_config["ubatch_size"],
+                    threads=filtered_config["threads"],
+                    threads_batch=filtered_config["threads_batch"],
+                    cache_type_k=filtered_config["cache_type_k"],
+                    cache_type_v=filtered_config["cache_type_v"],
+                    flash_attn=filtered_config["flash_attn"],
+                    ctx_size=filtered_config["ctx_size"],
+                    n_prompt=n_prompt,
+                    n_gen=filtered_config.get("n_gen", 128),
+                    repetitions=filtered_config["repetitions"],
+                    timeout_sec=filtered_config["timeout_sec"],
+                    numa=filtered_config.get("numa", False),
+                    numa_value=filtered_config.get("numa_value", "interleave"),
+                    cpu_affinity=filtered_config.get("cpu_affinity", "auto"),
+                    cpu_strict=filtered_config.get("cpu_strict", False),
+                    parallel=filtered_config.get("parallel", 1),
+                )
+                
+                runner = BenchmarkRunner(cancel_callback=cancel_callback)
+                self._active_runner = runner
+                try:
+                    result = runner.run_llama_bench(model_path, {
+                        "n_gpu_layers": bench_config.n_gpu_layers,
+                        "batch_size": bench_config.batch_size,
+                        "ubatch_size": bench_config.ubatch_size,
+                        "threads": bench_config.threads,
+                        "threads_batch": bench_config.threads_batch,
+                        "cache_type_k": bench_config.cache_type_k,
+                        "cache_type_v": bench_config.cache_type_v,
+                        "flash_attn": bench_config.flash_attn,
+                        "ctx_size": bench_config.ctx_size,
+                        "n_prompt": bench_config.n_prompt,
+                        "n_gen": bench_config.n_gen,
+                        "repetitions": bench_config.repetitions,
+                        "timeout_sec": bench_config.timeout_sec,
+                        "numa": bench_config.numa,
+                        "numa_value": bench_config.numa_value,
+                        "cpu_affinity": bench_config.cpu_affinity,
+                        "cpu_strict": bench_config.cpu_strict,
+                        "parallel": bench_config.parallel,
+                    })
+                except Exception as e:
+                    self._active_runner = None
+                    log.warning(f"Single benchmark for prompt size {n_prompt} failed: {e}")
+                    all_benchmark_results.append({
+                        "config": {**filtered_config, "n_prompt": n_prompt},
+                        "success": False,
+                        "error": str(e),
+                        "timestamp": time.time(),
+                        "test_type": "custom",
+                        "optimization_target": "current_config_test",
+                    })
+                    continue
+                finally:
+                    self._active_runner = None
+                
+                # Check if cancelled during run
+                if self._cancel_requested:
+                    log.info(f"Single benchmark cancelled during prompt size {n_prompt}")
+                    break
+                
+                # run_llama_bench returns metrics dict on success, raises exception on failure
+                benchmark_result = {
                     "config": {**filtered_config, "n_prompt": n_prompt},
-                    "success": False,
-                    "error": str(e),
+                    "success": True,
+                    "tg_avg": result.get("tg_avg"),
+                    "pp_avg": result.get("pp_avg"),
+                    "pg_avg": result.get("pg_avg"),
+                    "stdout": result.get("stdout", ""),
+                    "stderr": result.get("stderr", ""),
+                    "duration_sec": result.get("duration_sec", 0),
                     "timestamp": time.time(),
                     "test_type": "custom",
                     "optimization_target": "current_config_test",
+                }
+                
+                all_benchmark_results.append(benchmark_result)
+                
+                # Update progress - config completed
+                elapsed = time.time() - start_time
+                best_so_far = None
+                successful = [r for r in all_benchmark_results if r.get("success", False)]
+                if successful:
+                    best_so_far = max(successful, key=lambda x: x.get("tg_avg", 0))
+                
+                current_config_with_prompt = {**filtered_config, "n_prompt": n_prompt}
+                _set_benchmark_progress(model_path, {
+                    "phase": "benchmarking",
+                    "current_config_index": i + 1,
+                    "total_configs": len(prompt_sizes),
+                    "current_config": current_config_with_prompt,
+                    "current_result": benchmark_result,
+                    "best_result": best_so_far,
+                    "start_time": start_time,
+                    "elapsed_sec": elapsed,
                 })
-                continue
-            finally:
-                self._active_runner = None
+                if progress_callback:
+                    progress_callback(i + 1, len(prompt_sizes), current_config_with_prompt, benchmark_result)
             
-            # Check if cancelled during run
-            if self._cancel_requested:
-                log.info(f"Single benchmark cancelled during prompt size {n_prompt}")
-                break
-            
-            # run_llama_bench returns metrics dict on success, raises exception on failure
-            benchmark_result = {
-                "config": {**filtered_config, "n_prompt": n_prompt},
-                "success": True,
-                "tg_avg": result.get("tg_avg"),
-                "pp_avg": result.get("pp_avg"),
-                "pg_avg": result.get("pg_avg"),
-                "stdout": result.get("stdout", ""),
-                "stderr": result.get("stderr", ""),
-                "duration_sec": result.get("duration_sec", 0),
-                "timestamp": time.time(),
-                "test_type": "custom",
-                "optimization_target": "current_config_test",
-            }
-            
-            all_benchmark_results.append(benchmark_result)
-            
-            # Update progress - config completed
+            # Final progress update
             elapsed = time.time() - start_time
             best_so_far = None
             successful = [r for r in all_benchmark_results if r.get("success", False)]
             if successful:
                 best_so_far = max(successful, key=lambda x: x.get("tg_avg", 0))
             
-            current_config_with_prompt = {**filtered_config, "n_prompt": n_prompt}
             _set_benchmark_progress(model_path, {
-                "phase": "benchmarking",
-                "current_config_index": i + 1,
+                "phase": "complete",
+                "current_config_index": len(prompt_sizes),
                 "total_configs": len(prompt_sizes),
-                "current_config": current_config_with_prompt,
-                "current_result": benchmark_result,
+                "current_config": {},
+                "current_result": None,
                 "best_result": best_so_far,
                 "start_time": start_time,
                 "elapsed_sec": elapsed,
             })
             if progress_callback:
-                progress_callback(i + 1, len(prompt_sizes), current_config_with_prompt, benchmark_result)
-        
-        # Final progress update
-        elapsed = time.time() - start_time
-        best_so_far = None
-        successful = [r for r in all_benchmark_results if r.get("success", False)]
-        if successful:
-            best_so_far = max(successful, key=lambda x: x.get("tg_avg", 0))
-        
-        _set_benchmark_progress(model_path, {
-            "phase": "complete",
-            "current_config_index": len(prompt_sizes),
-            "total_configs": len(prompt_sizes),
-            "current_config": {},
-            "current_result": None,
-            "best_result": best_so_far,
-            "start_time": start_time,
-            "elapsed_sec": elapsed,
-        })
-        if progress_callback:
-            progress_callback(len(prompt_sizes), len(prompt_sizes), {}, best_so_far)
-        
-        # Load existing cache to preserve historical results and optimal settings
-        cache_key = self._generate_cache_key(model_path, hardware_info, "current_config_test")
-        cached_result = self._load_from_cache(cache_key, hardware_info)
-        
-        # Start with existing cached benchmark results (if any)
-        if cached_result and cached_result.get("benchmark_results"):
-            existing_configs = set()
-            for r in all_benchmark_results:
-                config_str = str(sorted(r.get("config", {}).items()))
-                existing_configs.add(config_str)
+                progress_callback(len(prompt_sizes), len(prompt_sizes), {}, best_so_far)
             
-            for hist_result in cached_result["benchmark_results"]:
-                hist_config_str = str(sorted(hist_result.get("config", {}).items()))
-                if hist_config_str not in existing_configs:
-                    all_benchmark_results.append(hist_result)
-        
-        # The new benchmark results are already added in the loop above
-        # No need to append again
-        pass
-        
-        # Use optimal_settings from cache if available (from full optimization), otherwise current config
-        if cached_result and cached_result.get("optimal_settings"):
-            optimal_settings = cached_result["optimal_settings"].copy()
-        else:
-            optimal_settings = current_config.copy()
-        
-        # Save updated cache with all historical results
-        result_to_cache = {
-            "optimal_settings": optimal_settings,
-            "benchmark_results": all_benchmark_results,
-            "hardware_info": hardware_info,
-            "model_info": model_info,
-            "cache_key": cache_key,
-            "optimization_target": cached_result.get("optimization_target", "balanced") if cached_result else "balanced",
-        }
-        self._save_to_cache(cache_key, result_to_cache, hardware_info)
-        
-        _clear_benchmark_progress(model_path)
-        _unregister_optimizer(model_path)
-        return {
-            "optimal_settings": optimal_settings,
-            "benchmark_results": all_benchmark_results,
-            "hardware_info": hardware_info,
-            "model_info": model_info,
-            "cache_key": cache_key,
-            "optimization_target": "current_config_test",
-        }
+            # Load existing cache to preserve historical results and optimal settings
+            cache_key = self._generate_cache_key(model_path, hardware_info, "current_config_test")
+            cached_result = self._load_from_cache(cache_key, hardware_info)
+            
+            # Start with existing cached benchmark results (if any)
+            if cached_result and cached_result.get("benchmark_results"):
+                existing_configs = set()
+                for r in all_benchmark_results:
+                    config_str = str(sorted(r.get("config", {}).items()))
+                    existing_configs.add(config_str)
+                
+                for hist_result in cached_result["benchmark_results"]:
+                    hist_config_str = str(sorted(hist_result.get("config", {}).items()))
+                    if hist_config_str not in existing_configs:
+                        all_benchmark_results.append(hist_result)
+            
+            # The new benchmark results are already added in the loop above
+            # No need to append again
+            pass
+            
+            # Use optimal_settings from cache if available (from full optimization), otherwise current config
+            if cached_result and cached_result.get("optimal_settings"):
+                optimal_settings = cached_result["optimal_settings"].copy()
+            else:
+                optimal_settings = current_config.copy()
+            
+            # Save updated cache with all historical results
+            result_to_cache = {
+                "optimal_settings": optimal_settings,
+                "benchmark_results": all_benchmark_results,
+                "hardware_info": hardware_info,
+                "model_info": model_info,
+                "cache_key": cache_key,
+                "optimization_target": cached_result.get("optimization_target", "balanced") if cached_result else "balanced",
+            }
+            self._save_to_cache(cache_key, result_to_cache, hardware_info)
+            
+            return {
+                "optimal_settings": optimal_settings,
+                "benchmark_results": all_benchmark_results,
+                "hardware_info": hardware_info,
+                "model_info": model_info,
+                "cache_key": cache_key,
+                "optimization_target": "current_config_test",
+            }
+        finally:
+            _clear_benchmark_progress(model_path)
+            _unregister_optimizer(model_path)
         
     def cancel(self) -> None:
         """
