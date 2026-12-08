@@ -940,6 +940,9 @@ def api_benchmark_optimize():
         # Create optimizer with configured cache directory
         optimizer = BenchmarkOptimizer(config.BENCHMARK_CACHE_DIR)
         
+        # Get n_cpu_moe from model config
+        n_cpu_moe = model_info.get("n_cpu_moe", 0)
+        
         # Generate cache key (used in both branches)
         cache_key = optimizer._generate_cache_key(str(model_path), hardware_info)
         
@@ -951,6 +954,7 @@ def api_benchmark_optimize():
                 max_duration_sec=max_duration_sec,
                 platform=platform if platform != "auto" else None,
                 backend=backend if backend != "auto" else None,
+                n_cpu_moe=n_cpu_moe,
             )
             
             # Also load cached optimization results for comparison
@@ -1012,6 +1016,7 @@ def api_benchmark_optimize():
                 optimization_target=target,
                 platform=platform if platform != "auto" else None,
                 backend=backend if backend != "auto" else None,
+                n_cpu_moe=n_cpu_moe,
             )
         
         duration_sec = time_module.time() - start_time
@@ -1210,6 +1215,9 @@ def api_benchmark_deep_sweep():
         
         optimizer = BenchmarkOptimizer(config.BENCHMARK_CACHE_DIR)
         
+        # Get n_cpu_moe from model config
+        n_cpu_moe = model_info.get("n_cpu_moe", 0)
+        
         result = optimizer.deep_sweep(
             str(model_path),
             max_duration_sec=max_duration_sec,
@@ -1222,6 +1230,7 @@ def api_benchmark_deep_sweep():
             pause_between_groups=pause_between_groups,
             platform=platform if platform != "auto" else None,
             backend=backend if backend != "auto" else None,
+            n_cpu_moe=n_cpu_moe,
         )
         
         duration_sec = time_module.time() - start_time

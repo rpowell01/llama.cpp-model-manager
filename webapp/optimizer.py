@@ -1279,7 +1279,7 @@ class BenchmarkOptimizer:
                     log.info(f"Phase 2: Starting llama-batched-bench for top configs")
                     batched_results = self._run_batched_bench_phase(
                         model_path, results, max_duration_sec, optimization_target,
-                        platform=platform, backend=backend
+                        platform=platform, backend=backend, n_cpu_moe=n_cpu_moe
                     )
                     log.info(f"Phase 2: Completed llama-batched-bench, got {len(batched_results)} results")
                     # Merge batched results into main results
@@ -1349,7 +1349,8 @@ class BenchmarkOptimizer:
         max_duration_sec: int,
         optimization_target: str,
         platform: Optional[str] = None,
-        backend: Optional[str] = None
+        backend: Optional[str] = None,
+        n_cpu_moe: int = 0
     ) -> List[Dict[str, Any]]:
         """
         Run llama-batched-bench for top configurations from llama-bench phase.
@@ -1429,6 +1430,7 @@ class BenchmarkOptimizer:
                     "n_prompt": n_prompt_values,  # List for sweep
                     "n_gen": n_gen_values,        # List for sweep
                     "timeout_sec": 600,
+                    "n_cpu_moe": n_cpu_moe,
                 })
             finally:
                 self._active_runner = None
@@ -1526,6 +1528,7 @@ class BenchmarkOptimizer:
         pause_between_groups: bool = False,
         platform: Optional[str] = None,
         backend: Optional[str] = None,
+        n_cpu_moe: int = 0,
     ) -> Dict[str, Any]:
         """
         Run a focused deep sweep using llama-batched-bench native sweep capability.
@@ -2899,7 +2902,7 @@ class BenchmarkOptimizer:
                         [r for r in all_benchmark_results if r.get("success", False) and "batched_bench" not in r],
                         max_duration_sec, 
                         optimization_target,
-                        platform=platform, backend=backend
+                        platform=platform, backend=backend, n_cpu_moe=n_cpu_moe
                     )
                     for i, r in enumerate(all_benchmark_results):
                         if r.get("success", False) and "batched_bench" not in r and i < len(phase2_results):
@@ -2967,6 +2970,7 @@ class BenchmarkOptimizer:
         progress_callback: Optional[Callable[[int, int, Dict[str, Any], Optional[Dict[str, Any]]], None]] = None,
         platform: Optional[str] = None,
         backend: Optional[str] = None,
+        n_cpu_moe: int = 0,
     ) -> Dict[str, Any]:
         """
         Main optimization function that orchestrates the entire process.
@@ -3342,6 +3346,7 @@ class BenchmarkOptimizer:
         progress_callback: Optional[Callable[[int, int, Dict[str, Any], Optional[Dict[str, Any]]], None]] = None,
         platform: Optional[str] = None,
         backend: Optional[str] = None,
+        n_cpu_moe: int = 0,
     ) -> Dict[str, Any]:
         """
         Run a single benchmark with the provided configuration.
@@ -3505,6 +3510,7 @@ class BenchmarkOptimizer:
                     cpu_affinity=filtered_config.get("cpu_affinity", "auto"),
                     cpu_strict=filtered_config.get("cpu_strict", False),
                     parallel=filtered_config.get("parallel", 1),
+                    n_cpu_moe=n_cpu_moe,
                 )
                 
                 # Use method parameters if provided, otherwise fall back to instance variables
@@ -3532,6 +3538,7 @@ class BenchmarkOptimizer:
                         "cpu_affinity": bench_config.cpu_affinity,
                         "cpu_strict": bench_config.cpu_strict,
                         "parallel": bench_config.parallel,
+                        "n_cpu_moe": bench_config.n_cpu_moe,
                     })
                 except Exception as e:
                     self._active_runner = None

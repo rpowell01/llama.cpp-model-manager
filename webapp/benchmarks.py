@@ -72,6 +72,9 @@ class BenchmarkConfig:
     spec_type: str = "none"
     spec_draft_n_max: int = 8
 
+    # MoE CPU offloading
+    n_cpu_moe: int = 0
+
     from typing import Optional
 # Prompt/Generation lengths (for -p/-n parameters)
     n_prompt: int = 512  # Default prompt size
@@ -226,6 +229,10 @@ class BenchmarkRunner:
             cmd.extend(["-ctv", cache_v])
         # Flash attention - use long form for both
         cmd.extend(["--flash-attn", config.flash_attn])
+
+        # MoE CPU offloading (n-cpu-moe)
+        if config.n_cpu_moe and config.n_cpu_moe > 0:
+            cmd.extend(["-ncmoe", str(config.n_cpu_moe)])
 
         if is_batched:
             # threads_batch (-tb) is a llama-server/llama-batched-bench parameter
@@ -635,6 +642,7 @@ class BenchmarkRunner:
             extra_args=config_dict.get("extra_args", []),
             n_prompt=config_dict.get("n_prompt", 512),
             n_gen=config_dict.get("n_gen", 128),
+            n_cpu_moe=config_dict.get("n_cpu_moe", 0),
         )
 
     @staticmethod
