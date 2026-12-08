@@ -3423,6 +3423,11 @@ class BenchmarkOptimizer:
             
             # Sweep prompt sizes for agentic coding (large context)
             model_ctx = filtered_config.get("ctx_size", 4096)
+            # Ensure model_ctx is an integer (config values may be strings)
+            try:
+                model_ctx = int(model_ctx)
+            except (ValueError, TypeError):
+                model_ctx = 4096
             prompt_sizes = [8192, 16384, 32768]
             prompt_sizes = [p for p in prompt_sizes if p <= model_ctx]
             if not prompt_sizes:
