@@ -1839,6 +1839,23 @@ html += genParamsHtml;
             <span>Enabled</span>
           </label>
         </div>
+        <div style="margin-bottom: 1rem;">
+          <label style="display: block; margin-bottom: 0.35rem; font-weight: 600; color: var(--text);">Benchmark Type</label>
+          <select id="schedule-benchmark-type-${modelSafeId}" style="width: 100%; padding: 0.5rem; border-radius: 4px; border: 1px solid var(--surface2); background: var(--surface); color: var(--text);">
+            <option value="optimize">⚙️ Optimize Settings (Empirical Benchmarks)</option>
+            <option value="deep_sweep">🔍 Deep Sweep (Batched Bench)</option>
+          </select>
+          <div style="font-size: 0.75rem; color: var(--text2); margin-top: 0.25rem;">
+            <span style="font-weight: 600;">Optimize Settings:</span> Runs empirical benchmarks with llama-bench to find optimal settings.
+            <br><span style="font-weight: 600;">Deep Sweep:</span> Runs batched benchmarks with llama-batched-bench across parameter grids (ctx_size, batch_size, threads, cache_type, parallel).
+          </div>
+        </div>
+        <div style="margin-bottom: 1rem;">
+          <label style="display: flex; align-items: center; gap: 0.35rem; cursor: pointer; font-size: 0.85rem;">
+            <input type="checkbox" id="schedule-current-config-${modelSafeId}" style="width: 16px; height: 16px;">
+            <span>Run benchmark using currently defined property values</span>
+          </label>
+        </div>
         <div id="schedule-warning-${modelSafeId}" style="margin-bottom: 1rem; padding: 0.75rem; background: var(--orange, #f59e0b)15; border: 1px solid var(--orange, #f59e0b); border-radius: 4px; font-size: 0.8rem; color: var(--orange, #f59e0b); display: none;">
           ⚠️ <strong>Resource Warning:</strong> Scheduled benchmarks will start llama.cpp server processes which consume significant CPU/GPU/RAM. Ensure adequate resources are available at the scheduled time.
         </div>
@@ -3008,6 +3025,12 @@ content.querySelectorAll('.panel-section h3').forEach(h3 => {
       test_current_config: benchCurrentConfigCheckbox ? benchCurrentConfigCheckbox.checked : false,
       current_config: currentConfig,
     };
+
+    // Get the "Run benchmark using currently defined property values" checkbox from scheduling section
+    const scheduleCurrentConfigCheckbox = document.getElementById(`schedule-current-config-${modelSafeId}`);
+    if (scheduleCurrentConfigCheckbox && scheduleCurrentConfigCheckbox.checked) {
+      requestBody.test_current_config = true;
+    }
 
     // Get platform and backend selection for benchmarking
     const benchPlatformSelect = document.getElementById(`bench-platform-${modelSafeId}`);
