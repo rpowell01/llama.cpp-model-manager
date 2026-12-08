@@ -492,6 +492,8 @@ class BenchmarkOptimizer:
                 "llama_cpp_version": result.get("llama_cpp_version"),
                 "gpu_driver_version": result.get("gpu_driver_version"),
                 "fallback_reason": result.get("fallback_reason"),
+                "platform": result.get("platform"),
+                "backend": result.get("backend"),
             }
             
             # Add to history
@@ -3284,7 +3286,7 @@ class BenchmarkOptimizer:
                     optimal_config["n_gpu_layers"] = optimal_config.pop("gpu_layers")
             else:
                 log.info(f"Selected optimal config from {len(successful_results)} successful results")
-        
+            
             # Create and return result with all historical results
             result = {
                 "optimal_settings": optimal_config,
@@ -3296,6 +3298,8 @@ class BenchmarkOptimizer:
                 "new_benchmarks_run": new_benchmarks_run,
                 "llama_cpp_version": self._get_llama_cpp_version(),
                 "gpu_driver_version": self._get_gpu_driver_version(hardware_info),
+                "platform": platform,
+                "backend": backend,
             }
             
             # Save to cache with all historical results

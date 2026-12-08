@@ -1048,11 +1048,17 @@ class Scheduler:
                 # Run optimization with schedule config
                 max_duration_sec = job.max_duration_sec
                 optimization_target = job.optimization_target
+                # Get platform and backend from schedule's benchmark_config
+                benchmark_config = job.benchmark_config or {}
+                platform = benchmark_config.get("platform")
+                backend = benchmark_config.get("backend")
                 
                 result = optimizer.optimize(
                     str(model_path),
                     max_duration_sec=max_duration_sec,
                     optimization_target=optimization_target,
+                    platform=platform,
+                    backend=backend,
                 )
                 
                 # Extract key results
