@@ -3966,10 +3966,11 @@ Scheduled Benchmark Details:
 
       if (useCurrentConfig) {
         // Use model's configured platform and backend from basic configuration
-        const basicPlatformSelect = document.querySelector('select[data-field="llama_cpp_platform"]');
-        const basicBackendSelect = document.querySelector('select[data-field="llama_cpp_backend"]');
+        // Scope to current model's panel to avoid picking up other models' dropdowns
+        const basicPlatformSelect = content.querySelector('select[data-field="llama_cpp_platform"]');
+        const basicBackendSelect = content.querySelector('select[data-field="llama_cpp_backend"]');
         
-        // If basic config is "auto", fall back to global default from config
+        // If basic config is "auto", fall back to global default
         if (basicPlatformSelect && basicPlatformSelect.value !== "auto") {
           platformValue = basicPlatformSelect.value;
         }
