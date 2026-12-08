@@ -1094,6 +1094,170 @@ def get_platform_backend_dir(platform: str, backend: str) -> str:
 
 
 # ──────────────────────────────────────────────────────────────────────────────
+# Scheduled benchmark configuration
+# ──────────────────────────────────────────────────────────────────────────────
+
+# SCHEDULED_BENCHMARK_FILE: Path to the scheduled benchmarks JSON file
+SCHEDULED_BENCHMARK_FILE = BASE_DIR / "webapp" / "data" / "scheduled_benchmarks.json"
+
+# SCHEDULED_BENCHMARK_ENABLED: Enable/disable scheduled benchmarks
+# Default: true
+SCHEDULED_BENCHMARK_ENABLED_STR = os.getenv("SCHEDULED_BENCHMARK_ENABLED", "true").strip().lower()
+SCHEDULED_BENCHMARK_ENABLED = SCHEDULED_BENCHMARK_ENABLED_STR in ("true", "1", "yes", "on")
+
+# SCHEDULED_BENCHMARK_MAX_DURATION: Maximum time (seconds) for a scheduled benchmark run
+# Valid range: 10-7200 seconds. Default: 3600 seconds (1 hour).
+try:
+    SCHEDULED_BENCHMARK_MAX_DURATION = int(os.getenv("SCHEDULED_BENCHMARK_MAX_DURATION", "3600"))
+except ValueError:
+    SCHEDULED_BENCHMARK_MAX_DURATION = 3600
+if SCHEDULED_BENCHMARK_MAX_DURATION < 10:
+    SCHEDULED_BENCHMARK_MAX_DURATION = 10
+elif SCHEDULED_BENCHMARK_MAX_DURATION > 7200:
+    SCHEDULED_BENCHMARK_MAX_DURATION = 7200
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Scheduled benchmark helper functions
+# ──────────────────────────────────────────────────────────────────────────────
+
+import threading
+
+_scheduled_benchmarks_lock = threading.Lock()
+
+def load_scheduled_benchmarks() -> dict:
+    """Load scheduled benchmarks from JSON file."""
+    with _scheduled_benchmarks_lock:
+        if not SCHEDULED_BENCHMARK_FILE.exists():
+            return {}
+        try:
+            with open(SCHEDULED_BENCHMARK_FILE, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except (json.JSONDecodeError, IOError) as e:
+            log.warning(f"Failed to load scheduled_benchmarks.json: {e}")
+            return {}
+
+
+def save_scheduled_benchmarks(benchmarks: dict) -> None:
+    """Save scheduled benchmarks to JSON file."""
+    with _scheduled_benchmarks_lock:
+        try:
+            with open(SCHEDULED_BENCHMARK_FILE, "w", encoding="utf-8") as f:
+                json.dump(benchmarks, f, indent=2)
+        except IOError as e:
+            log.error(f"Failed to save scheduled_benchmarks.json: {e}")
+            raise
+
+
+def validate_schedule_time(run_at: str, schedule_type: str) -> tuple[bool, str]:
+    """
+    Validate a schedule time.
+    
+    Args:
+        run_at: ISO 8601 datetime string for 'once', or cron expression for recurring
+        schedule_type: 'once', 'daily', 'weekly', 'monthly'
+        
+    Returns:
+        Tuple of (is_valid, error_message)
+    """
+    from datetime import datetime, timezone
+    
+    now = datetime.now(timezone.utc)
+    
+    if schedule_type == "once":
+        try:
+            run_dt = datetime.fromisoformat(run_at.replace('Z', '+00:00'))
+            if run_dt.tzinfo is None:
+                run_dt = run_dt.replace(tzinfo=timezone.utc)
+            if run_dt <= now:
+                return False, "run_at time must be in the future"
+            # Limit to 1 year in the future
+            max_future = now.replace(year=now.year + 1)
+            if run_dt > max_future:
+                return False, "run_at time cannot be more than 1 year in the future"
+            return True, ""
+        except ValueError:
+            return False, "Invalid run_at format. Use ISO 8601 format (e.g., 2026-12-08T14:30:00Z)"
+    
+    elif schedule_type in ("daily", "weekly", "monthly"):
+        # For recurring schedules, validate cron-like format or time-of-day
+        # Accept formats: 
+        #   daily: "HH:MM"
+        #   weekly: "DAY HH:MM" where DAY is Mon,Tue,Wed,Thu,Fri,Sat,Sun or 0-6
+        #   monthly: "DD HH:MM" where DD is 1-31
+        #   or full cron expression (5 fields)
+        try:
+            # Try parsing as simple time "HH:MM" (daily only)
+            time_parts = run_at.split(":")
+            if len(time_parts) == 2 and schedule_type == "daily":
+                hour = int(time_parts[0])
+                minute = int(time_parts[1])
+                if not (0 <= hour <= 23 and 0 <= minute <= 59):
+                    return False, "Invalid time format. Use HH:MM (00:00-23:59)"
+                return True, ""
+            
+            # Try parsing as "DAY HH:MM" for weekly
+            if schedule_type == "weekly":
+                parts = run_at.split()
+                if len(parts) == 2:
+                    day_str, time_str = parts
+                    # Validate time
+                    hour, minute = map(int, time_str.split(":"))
+                    if not (0 <= hour <= 23 and 0 <= minute <= 59):
+                        return False, "Invalid time format. Use HH:MM (00:00-23:59)"
+                    # Validate day
+                    day_map = {"mon": 0, "tue": 1, "wed": 2, "thu": 3, "fri": 4, "sat": 5, "sun": 6}
+                    if day_str.lower() not in day_map:
+                        try:
+                            day_num = int(day_str)
+                            if not (0 <= day_num <= 6):
+                                return False, "Invalid day. Use Mon-Sun or 0-6"
+                        except ValueError:
+                            return False, "Invalid day. Use Mon-Sun or 0-6"
+                    return True, ""
+            
+            # Try parsing as "DD HH:MM" for monthly
+            if schedule_type == "monthly":
+                parts = run_at.split()
+                if len(parts) == 2:
+                    day_str, time_str = parts
+                    # Validate time
+                    hour, minute = map(int, time_str.split(":"))
+                    if not (0 <= hour <= 23 and 0 <= minute <= 59):
+                        return False, "Invalid time format. Use HH:MM (00:00-23:59)"
+                    # Validate day (1-31)
+                    try:
+                        day_num = int(day_str)
+                        if not (1 <= day_num <= 31):
+                            return False, "Invalid day. Use 1-31"
+                    except ValueError:
+                        return False, "Invalid day. Use 1-31"
+                    return True, ""
+            
+            # Otherwise treat as cron expression (5 fields)
+            cron_parts = run_at.split()
+            if len(cron_parts) == 5:
+                # Basic cron validation - could be more thorough
+                return True, ""
+            
+            if schedule_type == "daily":
+                return False, "Invalid schedule format. Use HH:MM or 5-field cron expression"
+            elif schedule_type == "weekly":
+                return False, "Invalid schedule format. Use 'DAY HH:MM' (e.g., 'Mon 14:30') or 5-field cron expression"
+            elif schedule_type == "monthly":
+                return False, "Invalid schedule format. Use 'DD HH:MM' (e.g., '15 14:30') or 5-field cron expression"
+        except (ValueError, IndexError):
+            if schedule_type == "daily":
+                return False, "Invalid schedule format. Use HH:MM or 5-field cron expression"
+            elif schedule_type == "weekly":
+                return False, "Invalid schedule format. Use 'DAY HH:MM' (e.g., 'Mon 14:30') or 5-field cron expression"
+            elif schedule_type == "monthly":
+                return False, "Invalid schedule format. Use 'DD HH:MM' (e.g., '15 14:30') or 5-field cron expression"
+    
+    return False, f"Invalid schedule_type: {schedule_type}"
+
+
+# ──────────────────────────────────────────────────────────────────────────────
 # Remote configuration support
 class Config:
     """Configuration for local mode."""

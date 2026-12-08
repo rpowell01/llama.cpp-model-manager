@@ -11,7 +11,8 @@ import json
 import logging
 import subprocess
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -23,6 +24,114 @@ _models: dict[str, dict[str, Any]] = {}
 _models_lock = threading.Lock()
 
 log = logging.getLogger("llamaweb")
+
+# Scheduled benchmarks data file
+SCHEDULED_BENCHMARKS_JSON = BASE_DIR / "webapp" / "data" / "scheduled_benchmarks.json"
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Scheduled Benchmark Data Classes
+# ──────────────────────────────────────────────────────────────────────────────
+
+@dataclass
+class ScheduledBenchmark:
+    """Represents a scheduled benchmark configuration."""
+    id: str
+    model_name: str
+    schedule_type: str  # "once", "cron", "interval"
+    run_at: Optional[str] = None  # ISO format datetime for one-time schedules
+    cron_expression: Optional[str] = None  # Cron expression for recurring schedules
+    interval_seconds: Optional[int] = None  # Interval in seconds for interval schedules
+    benchmark_config: Dict[str, Any] = field(default_factory=dict)  # Benchmark configuration JSON
+    run_when_idle: bool = False  # Only run when model is not actively serving requests
+    status: str = "pending"  # pending, running, completed, failed, cancelled
+    created_at: str = field(default_factory=lambda: datetime.now().isoformat())
+    updated_at: str = field(default_factory=lambda: datetime.now().isoformat())
+    next_run_at: Optional[str] = None  # ISO format datetime for next scheduled run
+    last_run_at: Optional[str] = None  # ISO format datetime for last run
+    retry_count: int = 0
+    max_retries: int = 3
+    last_error: Optional[str] = None
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> "ScheduledBenchmark":
+        """Create a ScheduledBenchmark instance from a dictionary."""
+        return cls(
+            id=data.get("id", ""),
+            model_name=data.get("model_name", ""),
+            schedule_type=data.get("schedule_type", "once"),
+            run_at=data.get("run_at"),
+            cron_expression=data.get("cron_expression"),
+            interval_seconds=data.get("interval_seconds"),
+            benchmark_config=data.get("benchmark_config", {}),
+            run_when_idle=data.get("run_when_idle", False),
+            status=data.get("status", "pending"),
+            created_at=data.get("created_at", datetime.now().isoformat()),
+            updated_at=data.get("updated_at", datetime.now().isoformat()),
+            next_run_at=data.get("next_run_at"),
+            last_run_at=data.get("last_run_at"),
+            retry_count=data.get("retry_count", 0),
+            max_retries=data.get("max_retries", 3),
+            last_error=data.get("last_error"),
+        )
+
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary for JSON serialization."""
+        return {
+            "id": self.id,
+            "model_name": self.model_name,
+            "schedule_type": self.schedule_type,
+            "run_at": self.run_at,
+            "cron_expression": self.cron_expression,
+            "interval_seconds": self.interval_seconds,
+            "benchmark_config": self.benchmark_config,
+            "run_when_idle": self.run_when_idle,
+            "status": self.status,
+            "created_at": self.created_at,
+            "updated_at": self.updated_at,
+            "next_run_at": self.next_run_at,
+            "last_run_at": self.last_run_at,
+            "retry_count": self.retry_count,
+            "max_retries": self.max_retries,
+            "last_error": self.last_error,
+        }
+
+
+@dataclass
+class ScheduledBenchmarkExecution:
+    """Represents a single execution of a scheduled benchmark."""
+    id: str
+    schedule_id: str
+    started_at: str  # ISO format datetime
+    completed_at: Optional[str] = None  # ISO format datetime
+    status: str = "running"  # running, completed, failed, cancelled
+    results: Dict[str, Any] = field(default_factory=dict)  # Benchmark results JSON
+    error_message: Optional[str] = None
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> "ScheduledBenchmarkExecution":
+        """Create a ScheduledBenchmarkExecution instance from a dictionary."""
+        return cls(
+            id=data.get("id", ""),
+            schedule_id=data.get("schedule_id", ""),
+            started_at=data.get("started_at", datetime.now().isoformat()),
+            completed_at=data.get("completed_at"),
+            status=data.get("status", "running"),
+            results=data.get("results", {}),
+            error_message=data.get("error_message"),
+        )
+
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary for JSON serialization."""
+        return {
+            "id": self.id,
+            "schedule_id": self.schedule_id,
+            "started_at": self.started_at,
+            "completed_at": self.completed_at,
+            "status": self.status,
+            "results": self.results,
+            "error_message": self.error_message,
+        }
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -1060,3 +1169,290 @@ def save_models(models: dict[str, dict[str, Any]]) -> None:
     with _models_lock:
         global _models
         _models = models.copy()
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Scheduled Benchmark Persistence
+# ──────────────────────────────────────────────────────────────────────────────
+
+# Thread-safe in-memory cache for scheduled benchmarks
+_scheduled_benchmarks: dict[str, dict[str, Any]] = {}
+_scheduled_benchmarks_lock = threading.Lock()
+_scheduled_benchmarks_loaded = False
+
+
+def _load_scheduled_benchmarks_from_disk() -> dict[str, dict[str, Any]]:
+    """Load scheduled benchmarks from disk (internal, no cache update)."""
+    if SCHEDULED_BENCHMARKS_JSON.exists():
+        try:
+            with open(SCHEDULED_BENCHMARKS_JSON, "r", encoding="utf-8") as fh:
+                data = json.load(fh)
+                # Handle both list and dict formats
+                if isinstance(data, list):
+                    return {item["id"]: item for item in data if "id" in item}
+                elif isinstance(data, dict):
+                    return data
+        except (json.JSONDecodeError, IOError) as e:
+            log.warning(f"Failed to load scheduled_benchmarks.json: {e}")
+    return {}
+
+
+def load_scheduled_benchmarks_cache() -> None:
+    """Load scheduled benchmarks from disk into cache."""
+    global _scheduled_benchmarks, _scheduled_benchmarks_loaded
+    data = _load_scheduled_benchmarks_from_disk()
+    with _scheduled_benchmarks_lock:
+        _scheduled_benchmarks = data
+        _scheduled_benchmarks_loaded = True
+
+
+def get_scheduled_benchmarks() -> dict[str, dict[str, Any]]:
+    """Get cached scheduled benchmarks (thread-safe), loading from disk if needed."""
+    global _scheduled_benchmarks_loaded
+    if not _scheduled_benchmarks_loaded:
+        load_scheduled_benchmarks_cache()
+    with _scheduled_benchmarks_lock:
+        return _scheduled_benchmarks.copy()
+
+
+def save_scheduled_benchmarks(benchmarks: dict[str, dict[str, Any]]) -> None:
+    """Save scheduled benchmarks to disk and update in-memory cache."""
+    with open(SCHEDULED_BENCHMARKS_JSON, "w", encoding="utf-8") as fh:
+        json.dump(benchmarks, fh, indent=2)
+    with _scheduled_benchmarks_lock:
+        global _scheduled_benchmarks
+        _scheduled_benchmarks = benchmarks.copy()
+
+
+def add_scheduled_benchmark(benchmark: ScheduledBenchmark) -> bool:
+    """Add a new scheduled benchmark."""
+    try:
+        benchmarks = get_scheduled_benchmarks()
+        if benchmark.id in benchmarks:
+            return False  # already exists
+        benchmarks[benchmark.id] = benchmark.to_dict()
+        save_scheduled_benchmarks(benchmarks)
+        return True
+    except Exception:
+        log.exception("Failed to add scheduled benchmark %s", benchmark.id)
+        return False
+
+
+def update_scheduled_benchmark(benchmark: ScheduledBenchmark) -> bool:
+    """Update an existing scheduled benchmark."""
+    try:
+        benchmarks = get_scheduled_benchmarks()
+        if benchmark.id not in benchmarks:
+            return False  # not found
+        benchmark.updated_at = datetime.now().isoformat()
+        benchmarks[benchmark.id] = benchmark.to_dict()
+        save_scheduled_benchmarks(benchmarks)
+        return True
+    except Exception:
+        log.exception("Failed to update scheduled benchmark %s", benchmark.id)
+        return False
+
+
+def delete_scheduled_benchmark(benchmark_id: str) -> bool:
+    """Delete a scheduled benchmark."""
+    try:
+        benchmarks = get_scheduled_benchmarks()
+        if benchmark_id not in benchmarks:
+            return False
+        del benchmarks[benchmark_id]
+        save_scheduled_benchmarks(benchmarks)
+        return True
+    except Exception:
+        log.exception("Failed to delete scheduled benchmark %s", benchmark_id)
+        return False
+
+
+def get_scheduled_benchmark(benchmark_id: str) -> Optional[ScheduledBenchmark]:
+    """Get a specific scheduled benchmark by ID."""
+    benchmarks = get_scheduled_benchmarks()
+    data = benchmarks.get(benchmark_id)
+    if data:
+        return ScheduledBenchmark.from_dict(data)
+    return None
+
+
+def list_scheduled_benchmarks(
+    status: Optional[str] = None,
+    model_name: Optional[str] = None,
+) -> List[ScheduledBenchmark]:
+    """List scheduled benchmarks with optional filters."""
+    benchmarks = get_scheduled_benchmarks()
+    result = []
+    for data in benchmarks.values():
+        sb = ScheduledBenchmark.from_dict(data)
+        if status and sb.status != status:
+            continue
+        if model_name and sb.model_name != model_name:
+            continue
+        result.append(sb)
+    # Sort by next_run_at (None values last), then by created_at
+    result.sort(key=lambda x: (x.next_run_at is None, x.next_run_at or "", x.created_at))
+    return result
+
+
+def update_scheduled_benchmark_next_run(benchmark_id: str, next_run_at: Optional[str]) -> bool:
+    """Update the next_run_at field for a scheduled benchmark."""
+    try:
+        benchmarks = get_scheduled_benchmarks()
+        if benchmark_id not in benchmarks:
+            return False
+        benchmarks[benchmark_id]["next_run_at"] = next_run_at
+        benchmarks[benchmark_id]["updated_at"] = datetime.now().isoformat()
+        save_scheduled_benchmarks(benchmarks)
+        return True
+    except Exception:
+        log.exception("Failed to update next_run_at for scheduled benchmark %s", benchmark_id)
+        return False
+
+
+def update_scheduled_benchmark_status(benchmark_id: str, status: str, last_error: Optional[str] = None) -> bool:
+    """Update the status field for a scheduled benchmark."""
+    try:
+        benchmarks = get_scheduled_benchmarks()
+        if benchmark_id not in benchmarks:
+            return False
+        benchmarks[benchmark_id]["status"] = status
+        benchmarks[benchmark_id]["updated_at"] = datetime.now().isoformat()
+        if last_error is not None:
+            benchmarks[benchmark_id]["last_error"] = last_error
+        save_scheduled_benchmarks(benchmarks)
+        return True
+    except Exception:
+        log.exception("Failed to update status for scheduled benchmark %s", benchmark_id)
+        return False
+
+
+def increment_scheduled_benchmark_retry(benchmark_id: str) -> bool:
+    """Increment the retry count for a scheduled benchmark."""
+    try:
+        benchmarks = get_scheduled_benchmarks()
+        if benchmark_id not in benchmarks:
+            return False
+        benchmarks[benchmark_id]["retry_count"] = benchmarks[benchmark_id].get("retry_count", 0) + 1
+        benchmarks[benchmark_id]["updated_at"] = datetime.now().isoformat()
+        save_scheduled_benchmarks(benchmarks)
+        return True
+    except Exception:
+        log.exception("Failed to increment retry for scheduled benchmark %s", benchmark_id)
+        return False
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Scheduled Benchmark Execution History Persistence
+# ──────────────────────────────────────────────────────────────────────────────
+
+# Thread-safe in-memory cache for scheduled benchmark executions
+_scheduled_benchmark_executions: dict[str, dict[str, Any]] = {}
+_scheduled_benchmark_executions_lock = threading.Lock()
+_scheduled_benchmark_executions_loaded = False
+
+
+def _load_scheduled_benchmark_executions_from_disk() -> dict[str, dict[str, Any]]:
+    """Load scheduled benchmark executions from disk (internal, no cache update)."""
+    executions_file = BASE_DIR / "webapp" / "data" / "scheduled_benchmark_executions.json"
+    if executions_file.exists():
+        try:
+            with open(executions_file, "r", encoding="utf-8") as fh:
+                data = json.load(fh)
+                if isinstance(data, list):
+                    return {item["id"]: item for item in data if "id" in item}
+                elif isinstance(data, dict):
+                    return data
+        except (json.JSONDecodeError, IOError) as e:
+            log.warning(f"Failed to load scheduled_benchmark_executions.json: {e}")
+    return {}
+
+
+def load_scheduled_benchmark_executions_cache() -> None:
+    """Load scheduled benchmark executions from disk into cache."""
+    global _scheduled_benchmark_executions, _scheduled_benchmark_executions_loaded
+    data = _load_scheduled_benchmark_executions_from_disk()
+    with _scheduled_benchmark_executions_lock:
+        _scheduled_benchmark_executions = data
+        _scheduled_benchmark_executions_loaded = True
+
+
+def get_scheduled_benchmark_executions() -> dict[str, dict[str, Any]]:
+    """Get cached scheduled benchmark executions (thread-safe), loading from disk if needed."""
+    global _scheduled_benchmark_executions_loaded
+    if not _scheduled_benchmark_executions_loaded:
+        load_scheduled_benchmark_executions_cache()
+    with _scheduled_benchmark_executions_lock:
+        return _scheduled_benchmark_executions.copy()
+
+
+def save_scheduled_benchmark_executions(executions: dict[str, dict[str, Any]]) -> None:
+    """Save scheduled benchmark executions to disk and update in-memory cache."""
+    executions_file = BASE_DIR / "webapp" / "data" / "scheduled_benchmark_executions.json"
+    with open(executions_file, "w", encoding="utf-8") as fh:
+        json.dump(executions, fh, indent=2)
+    with _scheduled_benchmark_executions_lock:
+        global _scheduled_benchmark_executions
+        _scheduled_benchmark_executions = executions.copy()
+
+
+def add_scheduled_benchmark_execution(execution: ScheduledBenchmarkExecution) -> bool:
+    """Add a new scheduled benchmark execution record."""
+    try:
+        executions = get_scheduled_benchmark_executions()
+        if execution.id in executions:
+            return False
+        executions[execution.id] = execution.to_dict()
+        save_scheduled_benchmark_executions(executions)
+        return True
+    except Exception:
+        log.exception("Failed to add scheduled benchmark execution %s", execution.id)
+        return False
+
+
+def update_scheduled_benchmark_execution(execution: ScheduledBenchmarkExecution) -> bool:
+    """Update an existing scheduled benchmark execution record."""
+    try:
+        executions = get_scheduled_benchmark_executions()
+        if execution.id not in executions:
+            return False
+        executions[execution.id] = execution.to_dict()
+        save_scheduled_benchmark_executions(executions)
+        return True
+    except Exception:
+        log.exception("Failed to update scheduled benchmark execution %s", execution.id)
+        return False
+
+
+def get_scheduled_benchmark_execution(execution_id: str) -> Optional[ScheduledBenchmarkExecution]:
+    """Get a specific scheduled benchmark execution by ID."""
+    executions = get_scheduled_benchmark_executions()
+    data = executions.get(execution_id)
+    if data:
+        return ScheduledBenchmarkExecution.from_dict(data)
+    return None
+
+
+def list_scheduled_benchmark_executions(
+    schedule_id: Optional[str] = None,
+    status: Optional[str] = None,
+    limit: int = 100,
+) -> List[ScheduledBenchmarkExecution]:
+    """List scheduled benchmark executions with optional filters."""
+    executions = get_scheduled_benchmark_executions()
+    result = []
+    for data in executions.values():
+        ex = ScheduledBenchmarkExecution.from_dict(data)
+        if schedule_id and ex.schedule_id != schedule_id:
+            continue
+        if status and ex.status != status:
+            continue
+        result.append(ex)
+    # Sort by started_at descending (newest first)
+    result.sort(key=lambda x: x.started_at, reverse=True)
+    return result[:limit]
+
+
+def get_scheduled_benchmark_executions_by_schedule(schedule_id: str) -> List[ScheduledBenchmarkExecution]:
+    """Get all executions for a specific schedule, sorted by started_at descending."""
+    return list_scheduled_benchmark_executions(schedule_id=schedule_id, limit=1000)

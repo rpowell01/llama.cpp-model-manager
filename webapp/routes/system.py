@@ -6,9 +6,11 @@ import os
 import platform
 import subprocess
 import re
+import uuid
 from logging import getLogger
 from functools import lru_cache
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime, timezone
 
 # Optional gpu_detector import (for Intel GPU detection on Linux)
 try:
@@ -20,7 +22,7 @@ except ImportError:
     GPUInfo = None
 
 import webapp.config as config
-from webapp.config import LOG_FILE, FLASK_PORT
+from webapp.config import LOG_FILE, FLASK_PORT, load_scheduled_benchmarks, save_scheduled_benchmarks, validate_schedule_time, SCHEDULED_BENCHMARK_ENABLED
 from webapp.routes.lifecycle import _stop_all_models, _kill_all_llama_processes, get_model_registry
 from webapp.state import register_sse_client, unregister_sse_client, get_recent_logs, add_log_entry
 from webapp.models import get_models as get_models_local
@@ -2122,3 +2124,746 @@ def api_benchmark_progress_stream(model_name):
             "X-Accel-Buffering": "no",  # Disable nginx buffering
         }
     )
+
+
+# ==============================================================================
+# Scheduled Benchmark API Endpoints
+# ==============================================================================
+
+@system_bp.route("/api/benchmark-schedule", methods=["POST"])
+def api_benchmark_schedule_create():
+    """
+    Create a new scheduled benchmark.
+    
+    Request body:
+        {
+            "model": "string",                    # Required: model name from registry
+            "schedule_type": "once"|"daily"|"weekly"|"monthly",  # Required
+            "run_at": "string",                   # Required: ISO datetime for "once", HH:MM or cron for recurring
+            "benchmark_config": {...},            # Optional: benchmark configuration overrides
+            "run_when_idle": bool,                # Optional: only run when model is not serving requests (default: false)
+            "max_duration_sec": int,              # Optional: max benchmark time (default: SCHEDULED_BENCHMARK_MAX_DURATION)
+            "optimization_target": "string",      # Optional: "throughput"|"latency"|"balanced" (default: "balanced")
+            "enabled": bool                       # Optional: whether schedule is active (default: true)
+        }
+    
+    Response:
+        {
+            "schedule_id": "string",
+            "next_run": "ISO datetime string",
+            "status": "scheduled"|"disabled"
+        }
+    """
+    from flask import request
+    
+    if not SCHEDULED_BENCHMARK_ENABLED:
+        return jsonify({"error": "Scheduled benchmarks are disabled. Set SCHEDULED_BENCHMARK_ENABLED=true to enable."}), 403
+    
+    data = request.get_json(force=True) or {}
+    
+    # Validate model name
+    model_name_raw = data.get("model")
+    if model_name_raw is None:
+        return jsonify({"error": "Missing model name"}), 400
+    try:
+        model_name = str(model_name_raw).strip()
+    except Exception:
+        return jsonify({"error": "Model name must be a string"}), 400
+    
+    if not model_name:
+        return jsonify({"error": "Missing model name"}), 400
+    
+    # Check if model exists
+    models = get_models()
+    model_info = models.get(model_name)
+    if not model_info:
+        return jsonify({"error": f"Unknown model '{model_name}'"}), 404
+    
+    # Validate schedule_type
+    schedule_type_raw = data.get("schedule_type")
+    if schedule_type_raw is None:
+        return jsonify({"error": "Missing schedule_type"}), 400
+    try:
+        schedule_type = str(schedule_type_raw).strip().lower()
+    except Exception:
+        return jsonify({"error": "schedule_type must be a string"}), 400
+    
+    if schedule_type not in ("once", "daily", "weekly", "monthly"):
+        return jsonify({"error": f"Invalid schedule_type '{schedule_type}'. Must be 'once', 'daily', 'weekly', or 'monthly'"}), 400
+    
+    # Validate run_at
+    run_at_raw = data.get("run_at")
+    if run_at_raw is None:
+        return jsonify({"error": "Missing run_at"}), 400
+    try:
+        run_at = str(run_at_raw).strip()
+    except Exception:
+        return jsonify({"error": "run_at must be a string"}), 400
+    
+    is_valid, error_msg = validate_schedule_time(run_at, schedule_type)
+    if not is_valid:
+        return jsonify({"error": error_msg}), 400
+    
+    # Validate benchmark_config if provided
+    benchmark_config = data.get("benchmark_config", {})
+    if benchmark_config is not None and not isinstance(benchmark_config, dict):
+        return jsonify({"error": "benchmark_config must be an object"}), 400
+    
+    # Validate run_when_idle
+    run_when_idle = data.get("run_when_idle", False)
+    if not isinstance(run_when_idle, bool):
+        return jsonify({"error": "run_when_idle must be a boolean"}), 400
+    
+    # Validate max_duration_sec
+    max_duration_sec = data.get("max_duration_sec", config.SCHEDULED_BENCHMARK_MAX_DURATION)
+    if type(max_duration_sec) is not int or max_duration_sec < 10 or max_duration_sec > 7200:
+        return jsonify({"error": "max_duration_sec must be an integer between 10 and 7200"}), 400
+    
+    # Validate optimization_target
+    target_raw = data.get("optimization_target", "balanced")
+    try:
+        optimization_target = str(target_raw).lower()
+    except Exception:
+        return jsonify({"error": "optimization_target must be a string"}), 400
+    
+    if optimization_target not in ("throughput", "latency", "balanced"):
+        return jsonify({"error": f"Invalid optimization_target '{optimization_target}'. Must be 'throughput', 'latency', or 'balanced'"}), 400
+    
+    # Validate enabled
+    enabled = data.get("enabled", True)
+    if not isinstance(enabled, bool):
+        return jsonify({"error": "enabled must be a boolean"}), 400
+    
+    # Generate schedule ID
+    schedule_id = str(uuid.uuid4())
+    
+    # Calculate next run time
+    next_run = _calculate_next_run(schedule_type, run_at)
+    
+    # Create schedule entry
+    schedule = {
+        "schedule_id": schedule_id,
+        "model": model_name,
+        "schedule_type": schedule_type,
+        "run_at": run_at,
+        "benchmark_config": benchmark_config,
+        "run_when_idle": run_when_idle,
+        "max_duration_sec": max_duration_sec,
+        "optimization_target": optimization_target,
+        "enabled": enabled,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+        "last_run": None,
+        "next_run": next_run.isoformat() if next_run else None,
+        "status": "scheduled" if enabled else "disabled",
+        "run_count": 0,
+        "last_result": None,
+    }
+    
+    # Save to storage
+    schedules = load_scheduled_benchmarks()
+    schedules[schedule_id] = schedule
+    save_scheduled_benchmarks(schedules)
+    
+    log.info(f"Created scheduled benchmark {schedule_id} for model '{model_name}' ({schedule_type} at {run_at})")
+    
+    return jsonify({
+        "schedule_id": schedule_id,
+        "next_run": next_run.isoformat() if next_run else None,
+        "status": schedule["status"],
+    })
+
+
+@system_bp.route("/api/benchmark-schedules", methods=["GET"])
+def api_benchmark_schedules_list():
+    """
+    List all scheduled benchmarks with optional filters.
+    
+    Query parameters:
+        model: string (optional) - filter by model name
+        schedule_type: string (optional) - filter by schedule type
+        enabled: boolean (optional) - filter by enabled status
+        status: string (optional) - filter by status (scheduled, disabled, running, completed, failed)
+    
+    Response:
+        {
+            "schedules": [
+                {
+                    "schedule_id": "string",
+                    "model": "string",
+                    "schedule_type": "string",
+                    "run_at": "string",
+                    "enabled": boolean,
+                    "status": "string",
+                    "next_run": "string",
+                    "last_run": "string|null",
+                    "run_count": int,
+                    "created_at": "string",
+                },
+                ...
+            ]
+        }
+    """
+    from flask import request
+    
+    schedules = load_scheduled_benchmarks()
+    
+    # Apply filters
+    model_filter = request.args.get("model")
+    schedule_type_filter = request.args.get("schedule_type")
+    enabled_filter = request.args.get("enabled")
+    status_filter = request.args.get("status")
+    
+    filtered = []
+    for schedule in schedules.values():
+        if model_filter and schedule.get("model") != model_filter:
+            continue
+        if schedule_type_filter and schedule.get("schedule_type") != schedule_type_filter:
+            continue
+        if enabled_filter is not None:
+            enabled_val = enabled_filter.lower() == "true"
+            if schedule.get("enabled") != enabled_val:
+                continue
+        if status_filter and schedule.get("status") != status_filter:
+            continue
+        
+        # Return summary fields
+        filtered.append({
+            "schedule_id": schedule.get("schedule_id"),
+            "model": schedule.get("model"),
+            "schedule_type": schedule.get("schedule_type"),
+            "run_at": schedule.get("run_at"),
+            "enabled": schedule.get("enabled"),
+            "status": schedule.get("status"),
+            "next_run": schedule.get("next_run"),
+            "last_run": schedule.get("last_run"),
+            "run_count": schedule.get("run_count", 0),
+            "created_at": schedule.get("created_at"),
+        })
+    
+    # Sort by next_run (soonest first), then by created_at
+    def sort_key(s):
+        next_run = s.get("next_run")
+        if next_run:
+            try:
+                return (0, datetime.fromisoformat(next_run.replace('Z', '+00:00')))
+            except Exception:
+                pass
+        return (1, s.get("created_at", ""))
+    
+    filtered.sort(key=sort_key)
+    
+    return jsonify({"schedules": filtered})
+
+
+@system_bp.route("/api/benchmark-schedules/<schedule_id>", methods=["GET"])
+def api_benchmark_schedule_get(schedule_id):
+    """
+    Get a single scheduled benchmark by ID.
+    
+    Response:
+        {
+            "schedule_id": "string",
+            "model": "string",
+            "schedule_type": "string",
+            "run_at": "string",
+            "benchmark_config": {...},
+            "run_when_idle": boolean,
+            "max_duration_sec": int,
+            "optimization_target": "string",
+            "enabled": boolean,
+            "created_at": "string",
+            "updated_at": "string",
+            "last_run": "string|null",
+            "next_run": "string|null",
+            "status": "string",
+            "run_count": int,
+            "last_result": {...}  # Last benchmark result summary
+        }
+    """
+    schedules = load_scheduled_benchmarks()
+    
+    schedule = schedules.get(schedule_id)
+    if not schedule:
+        return jsonify({"error": f"Schedule '{schedule_id}' not found"}), 404
+    
+    return jsonify(schedule)
+
+
+@system_bp.route("/api/benchmark-schedules/<schedule_id>", methods=["DELETE"])
+def api_benchmark_schedule_delete(schedule_id):
+    """
+    Cancel/delete a scheduled benchmark.
+    
+    Response:
+        {"success": true, "message": "Schedule deleted"}
+    """
+    schedules = load_scheduled_benchmarks()
+    
+    if schedule_id not in schedules:
+        return jsonify({"error": f"Schedule '{schedule_id}' not found"}), 404
+    
+    model_name = schedules[schedule_id].get("model", "unknown")
+    del schedules[schedule_id]
+    save_scheduled_benchmarks(schedules)
+    
+    log.info(f"Deleted scheduled benchmark {schedule_id} for model '{model_name}'")
+    
+    return jsonify({"success": True, "message": "Schedule deleted"})
+
+
+@system_bp.route("/api/benchmark-schedules/<schedule_id>", methods=["PATCH"])
+def api_benchmark_schedule_update(schedule_id):
+    """
+    Update a scheduled benchmark (reschedule, modify config, enable/disable).
+    
+    Request body (all fields optional):
+        {
+            "schedule_type": "once"|"daily"|"weekly"|"monthly",
+            "run_at": "string",
+            "benchmark_config": {...},
+            "run_when_idle": boolean,
+            "max_duration_sec": int,
+            "optimization_target": "throughput"|"latency"|"balanced",
+            "enabled": boolean
+        }
+    
+    Response:
+        {
+            "schedule_id": "string",
+            "next_run": "string|null",
+            "status": "string",
+            "updated_fields": ["field1", "field2", ...]
+        }
+    """
+    from flask import request
+    
+    schedules = load_scheduled_benchmarks()
+    
+    schedule = schedules.get(schedule_id)
+    if not schedule:
+        return jsonify({"error": f"Schedule '{schedule_id}' not found"}), 404
+    
+    data = request.get_json(force=True) or {}
+    updated_fields = []
+    
+    # Validate and update schedule_type
+    if "schedule_type" in data:
+        schedule_type_raw = data.get("schedule_type")
+        try:
+            schedule_type = str(schedule_type_raw).strip().lower()
+        except Exception:
+            return jsonify({"error": "schedule_type must be a string"}), 400
+        if schedule_type not in ("once", "daily", "weekly", "monthly"):
+            return jsonify({"error": f"Invalid schedule_type '{schedule_type}'. Must be 'once', 'daily', 'weekly', or 'monthly'"}), 400
+        schedule["schedule_type"] = schedule_type
+        updated_fields.append("schedule_type")
+    
+    # Validate and update run_at
+    if "run_at" in data:
+        run_at_raw = data.get("run_at")
+        try:
+            run_at = str(run_at_raw).strip()
+        except Exception:
+            return jsonify({"error": "run_at must be a string"}), 400
+        
+        # Validate with current or new schedule_type
+        check_type = schedule.get("schedule_type", "once")
+        is_valid, error_msg = validate_schedule_time(run_at, check_type)
+        if not is_valid:
+            return jsonify({"error": error_msg}), 400
+        
+        schedule["run_at"] = run_at
+        updated_fields.append("run_at")
+    
+    # Validate and update benchmark_config
+    if "benchmark_config" in data:
+        benchmark_config = data.get("benchmark_config")
+        if benchmark_config is not None and not isinstance(benchmark_config, dict):
+            return jsonify({"error": "benchmark_config must be an object"}), 400
+        schedule["benchmark_config"] = benchmark_config or {}
+        updated_fields.append("benchmark_config")
+    
+    # Validate and update run_when_idle
+    if "run_when_idle" in data:
+        run_when_idle = data.get("run_when_idle")
+        if not isinstance(run_when_idle, bool):
+            return jsonify({"error": "run_when_idle must be a boolean"}), 400
+        schedule["run_when_idle"] = run_when_idle
+        updated_fields.append("run_when_idle")
+    
+    # Validate and update max_duration_sec
+    if "max_duration_sec" in data:
+        max_duration_sec = data.get("max_duration_sec")
+        if type(max_duration_sec) is not int or max_duration_sec < 10 or max_duration_sec > 7200:
+            return jsonify({"error": "max_duration_sec must be an integer between 10 and 7200"}), 400
+        schedule["max_duration_sec"] = max_duration_sec
+        updated_fields.append("max_duration_sec")
+    
+    # Validate and update optimization_target
+    if "optimization_target" in data:
+        target_raw = data.get("optimization_target")
+        try:
+            optimization_target = str(target_raw).lower()
+        except Exception:
+            return jsonify({"error": "optimization_target must be a string"}), 400
+        if optimization_target not in ("throughput", "latency", "balanced"):
+            return jsonify({"error": f"Invalid optimization_target '{optimization_target}'. Must be 'throughput', 'latency', or 'balanced'"}), 400
+        schedule["optimization_target"] = optimization_target
+        updated_fields.append("optimization_target")
+    
+    # Validate and update enabled
+    if "enabled" in data:
+        enabled = data.get("enabled")
+        if not isinstance(enabled, bool):
+            return jsonify({"error": "enabled must be a boolean"}), 400
+        schedule["enabled"] = enabled
+        updated_fields.append("enabled")
+    
+    # Recalculate next_run if schedule_type or run_at changed
+    if "schedule_type" in updated_fields or "run_at" in updated_fields:
+        next_run = _calculate_next_run(schedule["schedule_type"], schedule["run_at"])
+        schedule["next_run"] = next_run.isoformat() if next_run else None
+    
+    # Update status based on enabled
+    schedule["status"] = "scheduled" if schedule.get("enabled", True) else "disabled"
+    
+    # Update timestamp
+    schedule["updated_at"] = datetime.now(timezone.utc).isoformat()
+    
+    # Save changes
+    save_scheduled_benchmarks(schedules)
+    
+    log.info(f"Updated scheduled benchmark {schedule_id}: {updated_fields}")
+    
+    return jsonify({
+        "schedule_id": schedule_id,
+        "next_run": schedule.get("next_run"),
+        "status": schedule.get("status"),
+        "updated_fields": updated_fields,
+    })
+
+
+@system_bp.route("/api/benchmark-schedules/<schedule_id>/run-now", methods=["POST"])
+def api_benchmark_schedule_run_now(schedule_id):
+    """
+    Trigger immediate execution of a scheduled benchmark.
+    
+    This runs the benchmark asynchronously and returns immediately.
+    The actual benchmark runs in the background.
+    
+    Response:
+        {
+            "success": true,
+            "message": "Benchmark started",
+            "schedule_id": "string"
+        }
+    """
+    schedules = load_scheduled_benchmarks()
+    
+    schedule = schedules.get(schedule_id)
+    if not schedule:
+        return jsonify({"error": f"Schedule '{schedule_id}' not found"}), 404
+    
+    # Check if model exists
+    model_name = schedule.get("model")
+    models = get_models()
+    model_info = models.get(model_name)
+    if not model_info:
+        return jsonify({"error": f"Model '{model_name}' no longer exists"}), 404
+    
+    # Run benchmark asynchronously
+    import threading
+    from flask import current_app
+    app = current_app._get_current_object()  # Get the actual app instance
+    thread = threading.Thread(
+        target=_run_scheduled_benchmark,
+        args=(app, schedule_id, schedule, True),  # True = manual run
+        daemon=True
+    )
+    thread.start()
+    
+    log.info(f"Manual run triggered for scheduled benchmark {schedule_id}")
+    
+    return jsonify({
+        "success": True,
+        "message": "Benchmark started",
+        "schedule_id": schedule_id,
+    })
+
+
+def _calculate_next_run(schedule_type: str, run_at: str):
+    """Calculate the next run datetime for a schedule."""
+    from datetime import datetime, timedelta, timezone
+    import calendar
+    
+    now = datetime.now(timezone.utc)
+    
+    if schedule_type == "once":
+        try:
+            run_dt = datetime.fromisoformat(run_at.replace('Z', '+00:00'))
+            if run_dt.tzinfo is None:
+                run_dt = run_dt.replace(tzinfo=timezone.utc)
+            if run_dt > now:
+                return run_dt
+            return None  # Past time
+        except ValueError:
+            return None
+    
+    elif schedule_type == "daily":
+        # run_at is HH:MM
+        try:
+            hour, minute = map(int, run_at.split(":"))
+            next_run = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+            if next_run <= now:
+                next_run += timedelta(days=1)
+            return next_run
+        except (ValueError, IndexError):
+            return None
+    
+    elif schedule_type == "weekly":
+        # run_at is "DAY HH:MM" where DAY is 0-6 (Mon-Sun) or Mon,Tue,etc.
+        try:
+            parts = run_at.split()
+            if len(parts) == 2:
+                day_str, time_str = parts
+                hour, minute = map(int, time_str.split(":"))
+                
+                # Parse day
+                day_map = {"mon": 0, "tue": 1, "wed": 2, "thu": 3, "fri": 4, "sat": 5, "sun": 6}
+                if day_str.lower() in day_map:
+                    target_weekday = day_map[day_str.lower()]
+                else:
+                    target_weekday = int(day_str)
+                
+                next_run = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+                days_ahead = target_weekday - next_run.weekday()
+                if days_ahead <= 0:  # Target day already passed this week
+                    days_ahead += 7
+                next_run += timedelta(days=days_ahead)
+                return next_run
+        except (ValueError, IndexError):
+            return None
+    
+    elif schedule_type == "monthly":
+        # run_at is "DAY HH:MM" where DAY is 1-31
+        try:
+            parts = run_at.split()
+            if len(parts) == 2:
+                day_str, time_str = parts
+                hour, minute = map(int, time_str.split(":"))
+                target_day = int(day_str)
+                
+                # Try current month first
+                next_run = now.replace(day=min(target_day, 28), hour=hour, minute=minute, second=0, microsecond=0)
+                # Adjust day to actual target (handle months with fewer days)
+                try:
+                    next_run = next_run.replace(day=target_day)
+                except ValueError:
+                    # Day doesn't exist in this month (e.g., Feb 30), use last day of month
+                    last_day = calendar.monthrange(next_run.year, next_run.month)[1]
+                    next_run = next_run.replace(day=last_day)
+                
+                if next_run <= now:
+                    # Move to next month
+                    if next_run.month == 12:
+                        next_run = next_run.replace(year=next_run.year + 1, month=1)
+                    else:
+                        next_run = next_run.replace(month=next_run.month + 1)
+                    # Adjust day again for new month
+                    try:
+                        next_run = next_run.replace(day=target_day)
+                    except ValueError:
+                        last_day = calendar.monthrange(next_run.year, next_run.month)[1]
+                        next_run = next_run.replace(day=last_day)
+                return next_run
+        except (ValueError, IndexError):
+            return None
+    
+    return None
+
+
+def _run_scheduled_benchmark(app, schedule_id: str, schedule: dict, manual_run: bool = False):
+    """
+    Run a scheduled benchmark in a background thread.
+    
+    Args:
+        app: The Flask app instance (to create app context)
+        schedule_id: The schedule ID
+        schedule: The schedule configuration
+        manual_run: Whether this is a manual trigger (True) or scheduled run (False)
+    """
+    import threading
+    
+    def run_in_context():
+        with app.app_context():
+            _execute_benchmark(schedule_id, schedule, manual_run)
+    
+    thread = threading.Thread(target=run_in_context, daemon=True)
+    thread.start()
+
+
+def _execute_benchmark(schedule_id: str, schedule: dict, manual_run: bool = False):
+    """
+    Execute the actual benchmark for a schedule.
+    
+    This runs within a Flask app context.
+    """
+    from webapp.optimizer import BenchmarkOptimizer
+    import webapp.config as config
+    import time
+    
+    model_name = schedule.get("model")
+    models = get_models()
+    model_info = models.get(model_name)
+    
+    if not model_info:
+        log.error(f"Model '{model_name}' not found for schedule {schedule_id}")
+        _update_schedule_after_run(schedule_id, {
+            "status": "failed",
+            "last_run": datetime.now(timezone.utc).isoformat(),
+            "last_result": {"error": f"Model '{model_name}' not found"},
+        })
+        return
+    
+    model_path_str = model_info.get("model_path", "")
+    if not model_path_str:
+        log.error(f"Model '{model_name}' has no associated file path")
+        _update_schedule_after_run(schedule_id, {
+            "status": "failed",
+            "last_run": datetime.now(timezone.utc).isoformat(),
+            "last_result": {"error": f"Model '{model_name}' has no associated file path"},
+        })
+        return
+    
+    # Resolve model path
+    try:
+        from webapp.config import resolve_model_path
+        model_path = resolve_model_path(model_path_str)
+        if not model_path.exists():
+            log.error(f"Model file not found: {model_path}")
+            _update_schedule_after_run(schedule_id, {
+                "status": "failed",
+                "last_run": datetime.now(timezone.utc).isoformat(),
+                "last_result": {"error": f"Model file not found: {model_path}"},
+            })
+            return
+    except Exception as e:
+        log.error(f"Failed to resolve model path for '{model_name}': {e}")
+        _update_schedule_after_run(schedule_id, {
+            "status": "failed",
+            "last_run": datetime.now(timezone.utc).isoformat(),
+            "last_result": {"error": f"Failed to resolve model path: {e}"},
+        })
+        return
+    
+    # Check if model is running and run_when_idle is True
+    if schedule.get("run_when_idle", False):
+        from webapp.routes.status import get_status_registry
+        from webapp.processes import _check_model_ready
+        registry = get_status_registry()
+        model_obj = registry.get_model(model_name)
+        port = getattr(model_obj, 'port', 0) if model_obj else model_info.get("port", 0)
+        if port and _check_model_ready(port, model_name):
+            log.info(f"Model '{model_name}' is currently serving requests, skipping scheduled benchmark (run_when_idle=True)")
+            _update_schedule_after_run(schedule_id, {
+                "status": "scheduled",
+                "last_run": datetime.now(timezone.utc).isoformat(),
+                "last_result": {"skipped": True, "reason": "model_serving_requests"},
+            })
+            # Recalculate next run
+            schedules = load_scheduled_benchmarks()
+            if schedule_id in schedules:
+                next_run = _calculate_next_run(schedules[schedule_id]["schedule_type"], schedules[schedule_id]["run_at"])
+                schedules[schedule_id]["next_run"] = next_run.isoformat() if next_run else None
+                save_scheduled_benchmarks(schedules)
+            return
+    
+    # Update status to running
+    _update_schedule_after_run(schedule_id, {
+        "status": "running",
+        "last_run": datetime.now(timezone.utc).isoformat(),
+    })
+    
+    try:
+        log.info(f"Starting scheduled benchmark for '{model_name}' (schedule: {schedule_id}, manual: {manual_run})")
+        
+        # Create optimizer
+        optimizer = BenchmarkOptimizer(config.BENCHMARK_CACHE_DIR)
+        
+        # Run optimization with schedule config
+        benchmark_config = schedule.get("benchmark_config", {})
+        max_duration_sec = schedule.get("max_duration_sec", config.SCHEDULED_BENCHMARK_MAX_DURATION)
+        optimization_target = schedule.get("optimization_target", "balanced")
+        
+        # If benchmark_config has specific settings, we can pass them
+        # For now, we run the standard optimization
+        result = optimizer.optimize(
+            str(model_path),
+            max_duration_sec=max_duration_sec,
+            optimization_target=optimization_target,
+        )
+        
+        # Extract key results
+        optimal_settings = result.get("optimal_settings", {})
+        benchmark_results = result.get("benchmark_results", [])
+        successful_results = [r for r in benchmark_results if r.get("success", False)]
+        
+        last_result = {
+            "success": len(successful_results) > 0,
+            "configs_tested": len(benchmark_results),
+            "configs_successful": len(successful_results),
+            "optimal_settings": optimal_settings,
+            "optimization_target": optimization_target,
+            "duration_sec": result.get("duration_sec", 0),
+            "cached": result.get("cached", False),
+            "fallback_reason": result.get("fallback_reason"),
+        }
+        
+        # Determine final status
+        if len(successful_results) > 0:
+            final_status = "completed"
+        else:
+            final_status = "failed"
+            last_result["error"] = "No successful benchmark configurations"
+        
+        log.info(f"Scheduled benchmark for '{model_name}' completed (schedule: {schedule_id}, status: {final_status})")
+        
+        _update_schedule_after_run(schedule_id, {
+            "status": final_status,
+            "last_run": datetime.now(timezone.utc).isoformat(),
+            "last_result": last_result,
+            "run_count": schedule.get("run_count", 0) + 1,
+        })
+        
+    except Exception as e:
+        log.exception(f"Scheduled benchmark failed for '{model_name}' (schedule: {schedule_id})")
+        _update_schedule_after_run(schedule_id, {
+            "status": "failed",
+            "last_run": datetime.now(timezone.utc).isoformat(),
+            "last_result": {"error": str(e)},
+        })
+
+
+def _update_schedule_after_run(schedule_id: str, updates: dict):
+    """Update a schedule after a benchmark run."""
+    schedules = load_scheduled_benchmarks()
+    
+    if schedule_id not in schedules:
+        return
+    
+    schedule = schedules[schedule_id]
+    schedule.update(updates)
+    schedule["updated_at"] = datetime.now(timezone.utc).isoformat()
+    
+    # For non-manual runs, recalculate next_run
+    if not updates.get("manual_run", False) and schedule.get("enabled", True):
+        next_run = _calculate_next_run(schedule["schedule_type"], schedule["run_at"])
+        schedule["next_run"] = next_run.isoformat() if next_run else None
+        # Only reset to "scheduled" if currently "running" - don't overwrite "completed"/"failed"
+        if schedule.get("status") == "running":
+            schedule["status"] = "scheduled"
+    elif not schedule.get("enabled", True):
+        schedule["status"] = "disabled"
+    
+    save_scheduled_benchmarks(schedules)

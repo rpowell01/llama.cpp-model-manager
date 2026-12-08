@@ -1751,6 +1751,9 @@ html += genParamsHtml;
         <button type="button" class="btn-secondary" id="view-history-${modelSafeId}" style="padding: 0.5rem 1rem;">
           📊 View Historical Benchmark Results
         </button>
+        <button type="button" class="btn-primary" id="schedule-benchmark-${modelSafeId}" style="padding: 0.5rem 1rem; background: var(--purple, #a855f7);">
+          📅 Schedule for Later
+        </button>
       </div>
       <div class="panel-item full-width" style="margin-top: 0.5rem;">
         <div style="display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; font-size: 0.85rem;">
@@ -1771,6 +1774,59 @@ html += genParamsHtml;
             <input type="checkbox" id="bench-current-config-${modelSafeId}" style="width: 16px; height: 16px;">
             <span>Run benchmark using currently defined property values</span>
           </label>
+        </div>
+      </div>
+      <!-- Scheduling Configuration -->
+      <div class="panel-item full-width" id="schedule-config-${modelSafeId}" style="margin-top: 0.5rem; display: none; padding: 1rem; background: var(--surface2); border-radius: 8px; border: 1px solid var(--surface3);">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
+          <h4 style="margin: 0; color: var(--text);">Schedule Benchmark</h4>
+          <button type="button" id="close-schedule-config-${modelSafeId}" class="btn-secondary" style="padding: 0.25rem 0.5rem; font-size: 0.75rem;">✕ Close</button>
+        </div>
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 1rem; margin-bottom: 1rem;">
+          <div>
+            <label style="display: block; margin-bottom: 0.35rem; font-weight: 600; color: var(--text);">When to Run</label>
+            <input type="datetime-local" id="schedule-datetime-${modelSafeId}" style="width: 100%; padding: 0.5rem; border-radius: 4px; border: 1px solid var(--surface2); background: var(--surface); color: var(--text);">
+          </div>
+          <div>
+            <label style="display: block; margin-bottom: 0.35rem; font-weight: 600; color: var(--text);">Recurrence</label>
+            <select id="schedule-recurrence-${modelSafeId}" style="width: 100%; padding: 0.5rem; border-radius: 4px; border: 1px solid var(--surface2); background: var(--surface); color: var(--text);">
+              <option value="once">One-time</option>
+              <option value="daily">Daily</option>
+              <option value="weekly">Weekly</option>
+              <option value="monthly">Monthly</option>
+            </select>
+          </div>
+          <div>
+            <label style="display: block; margin-bottom: 0.35rem; font-weight: 600; color: var(--text);">Timezone</label>
+            <select id="schedule-timezone-${modelSafeId}" style="width: 100%; padding: 0.5rem; border-radius: 4px; border: 1px solid var(--surface2); background: var(--surface); color: var(--text);"></select>
+          </div>
+        </div>
+        <div style="display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; margin-bottom: 1rem; padding: 0.75rem; background: var(--surface); border-radius: 4px; border: 1px solid var(--surface2);">
+          <label style="display: flex; align-items: center; gap: 0.35rem; cursor: pointer; font-size: 0.85rem;">
+            <input type="checkbox" id="schedule-run-when-idle-${modelSafeId}" style="width: 16px; height: 16px;">
+            <span>Run when system idle (uses idle detection)</span>
+          </label>
+          <label style="display: flex; align-items: center; gap: 0.35rem; cursor: pointer; font-size: 0.85rem;">
+            <input type="checkbox" id="schedule-enabled-${modelSafeId}" style="width: 16px; height: 16px;" checked>
+            <span>Enabled</span>
+          </label>
+        </div>
+        <div id="schedule-warning-${modelSafeId}" style="margin-bottom: 1rem; padding: 0.75rem; background: var(--orange, #f59e0b)15; border: 1px solid var(--orange, #f59e0b); border-radius: 4px; font-size: 0.8rem; color: var(--orange, #f59e0b); display: none;">
+          ⚠️ <strong>Resource Warning:</strong> Scheduled benchmarks will start llama.cpp server processes which consume significant CPU/GPU/RAM. Ensure adequate resources are available at the scheduled time.
+        </div>
+        <div style="display: flex; gap: 0.5rem; justify-content: flex-end;">
+          <button type="button" class="btn-secondary" id="schedule-cancel-${modelSafeId}" style="padding: 0.5rem 1rem;">Cancel</button>
+          <button type="button" class="btn-primary" id="schedule-save-${modelSafeId}" style="padding: 0.5rem 1rem; background: var(--purple, #a855f7);">💾 Save Schedule</button>
+        </div>
+      </div>
+      <!-- Scheduled Benchmarks List -->
+      <div class="panel-item full-width" id="scheduled-benchmarks-${modelSafeId}" style="margin-top: 0.5rem; display: none;">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.75rem;">
+          <h4 style="margin: 0; color: var(--text);">Scheduled Benchmarks</h4>
+          <button type="button" class="btn-secondary" id="refresh-scheduled-${modelSafeId}" style="padding: 0.25rem 0.5rem; font-size: 0.75rem;">↻ Refresh</button>
+        </div>
+        <div id="scheduled-list-${modelSafeId}" style="max-height: 300px; overflow-y: auto;">
+          <div style="text-align: center; color: var(--text2); padding: 2rem;">Loading scheduled benchmarks...</div>
         </div>
       </div>
       <div class="panel-item full-width" id="optimize-progress-${modelSafeId}" style="margin-top: 0.5rem; display: none;">
@@ -2531,6 +2587,60 @@ content.querySelectorAll('.panel-section h3').forEach(h3 => {
     });
   }
 
+  // Attach schedule benchmark button listener
+  const scheduleBenchmarkBtn = document.getElementById(`schedule-benchmark-${modelSafeId}`);
+  const scheduleConfigDiv = document.getElementById(`schedule-config-${modelSafeId}`);
+  const closeScheduleConfigBtn = document.getElementById(`close-schedule-config-${modelSafeId}`);
+  const scheduleCancelBtn = document.getElementById(`schedule-cancel-${modelSafeId}`);
+  const scheduleSaveBtn = document.getElementById(`schedule-save-${modelSafeId}`);
+  const scheduledBenchmarksDiv = document.getElementById(`scheduled-benchmarks-${modelSafeId}`);
+  const scheduledListDiv = document.getElementById(`scheduled-list-${modelSafeId}`);
+  const refreshScheduledBtn = document.getElementById(`refresh-scheduled-${modelSafeId}`);
+
+  if (scheduleBenchmarkBtn && scheduleConfigDiv) {
+    scheduleBenchmarkBtn.addEventListener("click", () => {
+      scheduleConfigDiv.style.display = scheduleConfigDiv.style.display === "none" ? "block" : "none";
+      if (scheduleConfigDiv.style.display === "block") {
+        // Initialize datetime-local with current time + 5 minutes
+        const now = new Date();
+        now.setMinutes(now.getMinutes() + 5);
+        const scheduleDatetimeInput = document.getElementById(`schedule-datetime-${modelSafeId}`);
+        if (scheduleDatetimeInput) {
+          scheduleDatetimeInput.value = now.toISOString().slice(0, 16);
+        }
+        // Populate timezone dropdown
+        populateTimezoneDropdown(`schedule-timezone-${modelSafeId}`);
+        // Load scheduled benchmarks
+        loadScheduledBenchmarks(modelName, modelSafeId);
+        scheduledBenchmarksDiv.style.display = "block";
+      }
+    });
+  }
+
+  if (closeScheduleConfigBtn && scheduleConfigDiv) {
+    closeScheduleConfigBtn.addEventListener("click", () => {
+      scheduleConfigDiv.style.display = "none";
+    });
+  }
+
+  if (scheduleCancelBtn && scheduleConfigDiv) {
+    scheduleCancelBtn.addEventListener("click", () => {
+      scheduleConfigDiv.style.display = "none";
+    });
+  }
+
+  if (scheduleSaveBtn) {
+    scheduleSaveBtn.addEventListener("click", async () => {
+      await saveScheduledBenchmark(modelName, modelSafeId, content);
+    });
+  }
+
+  if (refreshScheduledBtn) {
+    refreshScheduledBtn.addEventListener("click", () => {
+      loadScheduledBenchmarks(modelName, modelSafeId);
+    });
+  }
+
   // Phase badge icons and labels (shared)
   const phaseIcons = {
     "initializing": "⏳",
@@ -2571,7 +2681,353 @@ content.querySelectorAll('.panel-section h3').forEach(h3 => {
     const label = phaseLabels[phase] || phase;
     phaseBadgesEl.innerHTML = `<span style="display: inline-flex; align-items: center; gap: 0.25rem; padding: 0.15rem 0.5rem; border-radius: 3px; background: var(--surface2); border: 1px solid var(--surface3); font-size: 0.65rem; font-weight: 600;">${icon} ${label}</span>`;
   }
-  
+
+  /**
+   * Populate timezone dropdown with common timezones
+   * @param {string} selectId - ID of the select element
+   */
+  function populateTimezoneDropdown(selectId) {
+    const select = document.getElementById(selectId);
+    if (!select) return;
+
+    const timezones = [
+      { value: "local", label: "Local System Time" },
+      { value: "UTC", label: "UTC" },
+      { value: "America/New_York", label: "Eastern Time (ET)" },
+      { value: "America/Chicago", label: "Central Time (CT)" },
+      { value: "America/Denver", label: "Mountain Time (MT)" },
+      { value: "America/Los_Angeles", label: "Pacific Time (PT)" },
+      { value: "Europe/London", label: "London (GMT/BST)" },
+      { value: "Europe/Paris", label: "Paris (CET/CEST)" },
+      { value: "Europe/Berlin", label: "Berlin (CET/CEST)" },
+      { value: "Asia/Tokyo", label: "Tokyo (JST)" },
+      { value: "Asia/Shanghai", label: "Shanghai (CST)" },
+      { value: "Australia/Sydney", label: "Sydney (AEST/AEDT)" },
+    ];
+
+    // Try to detect local timezone
+    let localTZ = "local";
+    try {
+      localTZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    } catch (e) {
+      // Fallback to local
+    }
+
+    select.innerHTML = timezones.map(tz =>
+      `<option value="${tz.value}" ${tz.value === localTZ ? "selected" : ""}>${tz.label}${tz.value !== "local" ? ` (${tz.value})` : ""}</option>`
+    ).join("");
+  }
+
+  /**
+   * Load scheduled benchmarks for a model
+   * @param {string} modelName - Model name
+   * @param {string} modelSafeId - Safe ID for DOM elements
+   */
+  async function loadScheduledBenchmarks(modelName, modelSafeId) {
+    const scheduledListDiv = document.getElementById(`scheduled-list-${modelSafeId}`);
+    if (!scheduledListDiv) return;
+
+    scheduledListDiv.innerHTML = '<div style="text-align: center; color: var(--text2); padding: 1rem;">Loading...</div>';
+
+    try {
+      const resp = await fetch("/api/benchmark-scheduled", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model: modelName }),
+      });
+
+      const result = await resp.json();
+
+      if (!resp.ok) {
+        throw new Error(result.error || "Failed to load scheduled benchmarks");
+      }
+
+      renderScheduledBenchmarks(result.scheduled || [], modelName, modelSafeId);
+    } catch (err) {
+      console.error("Failed to load scheduled benchmarks:", err);
+      scheduledListDiv.innerHTML = `<div style="text-align: center; color: var(--red); padding: 1rem;">Error: ${err.message}</div>`;
+    }
+  }
+
+  /**
+   * Render scheduled benchmarks list
+   * @param {Array} scheduled - Array of scheduled benchmark objects
+   * @param {string} modelName - Model name
+   * @param {string} modelSafeId - Safe ID for DOM elements
+   */
+  function renderScheduledBenchmarks(scheduled, modelName, modelSafeId) {
+    const scheduledListDiv = document.getElementById(`scheduled-list-${modelSafeId}`);
+    if (!scheduledListDiv) return;
+
+    if (!scheduled || scheduled.length === 0) {
+      scheduledListDiv.innerHTML = '<div style="text-align: center; color: var(--text2); padding: 2rem;">No scheduled benchmarks</div>';
+      return;
+    }
+
+    const statusColors = {
+      pending: "var(--blue)",
+      running: "var(--green)",
+      completed: "var(--text2)",
+      failed: "var(--red)",
+      cancelled: "var(--orange)",
+    };
+
+    const statusIcons = {
+      pending: "⏳",
+      running: "🔄",
+      completed: "✅",
+      failed: "❌",
+      cancelled: "🚫",
+    };
+
+    scheduledListDiv.innerHTML = scheduled.map(s => {
+      const nextRun = s.next_run ? new Date(s.next_run).toLocaleString() : "N/A";
+      const status = s.status || "pending";
+      const recurrenceLabel = s.recurrence ? s.recurrence.charAt(0).toUpperCase() + s.recurrence.slice(1) : "One-time";
+      const createdAt = s.created_at ? new Date(s.created_at).toLocaleString() : "N/A";
+
+      return `
+        <div class="scheduled-benchmark-item" data-schedule-id="${s.id}" style="
+          display: flex; flex-direction: column; gap: 0.5rem;
+          padding: 0.75rem; background: var(--surface); border: 1px solid var(--surface2);
+          border-radius: 6px; margin-bottom: 0.5rem;
+          border-left: 3px solid ${statusColors[status] || statusColors.pending};
+        ">
+          <div style="display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap;">
+            <span style="font-size: 1.2rem;">${statusIcons[status] || "⏳"}</span>
+            <strong style="color: ${statusColors[status] || statusColors.pending}; text-transform: capitalize;">${status}</strong>
+            <span style="color: var(--text2); font-size: 0.8rem;">${recurrenceLabel}</span>
+            <span style="color: var(--text2); font-size: 0.8rem;">Next: ${nextRun}</span>
+            <span style="color: var(--muted); font-size: 0.7rem; margin-left: auto;">Created: ${createdAt}</span>
+          </div>
+          <div style="font-size: 0.75rem; color: var(--text2); font-family: monospace; padding-left: 2rem;">
+            Target: ${s.target || "balanced"} | Max Duration: ${s.max_duration_sec || 0}s | Timezone: ${s.timezone || "local"}
+            ${s.run_when_idle ? " | Run when idle" : ""}
+          </div>
+          <div style="display: flex; gap: 0.5rem; justify-content: flex-end; padding-left: 2rem;">
+            ${status === "pending" ? `
+              <button type="button" class="btn-danger cancel-scheduled-btn" data-schedule-id="${s.id}" style="padding: 0.25rem 0.5rem; font-size: 0.75rem;">🗑️ Cancel</button>
+            ` : ""}
+            <button type="button" class="btn-secondary view-scheduled-btn" data-schedule-id="${s.id}" style="padding: 0.25rem 0.5rem; font-size: 0.75rem;">👁 View Details</button>
+          </div>
+        </div>
+      `;
+    }).join("");
+
+    // Attach event listeners
+    scheduledListDiv.querySelectorAll(".cancel-scheduled-btn").forEach(btn => {
+      btn.addEventListener("click", async () => {
+        await cancelScheduledBenchmark(modelName, modelSafeId, btn.dataset.scheduleId);
+      });
+    });
+
+    scheduledListDiv.querySelectorAll(".view-scheduled-btn").forEach(btn => {
+      btn.addEventListener("click", () => {
+        viewScheduledBenchmarkDetails(modelName, modelSafeId, btn.dataset.scheduleId);
+      });
+    });
+  }
+
+  /**
+   * Save a scheduled benchmark
+   * @param {string} modelName - Model name
+   * @param {string} modelSafeId - Safe ID for DOM elements
+   * @param {HTMLElement} content - Panel content container
+   */
+  async function saveScheduledBenchmark(modelName, modelSafeId, content) {
+    const scheduleDatetimeInput = document.getElementById(`schedule-datetime-${modelSafeId}`);
+    const scheduleRecurrenceSelect = document.getElementById(`schedule-recurrence-${modelSafeId}`);
+    const scheduleTimezoneSelect = document.getElementById(`schedule-timezone-${modelSafeId}`);
+    const scheduleRunWhenIdleCheckbox = document.getElementById(`schedule-run-when-idle-${modelSafeId}`);
+    const scheduleEnabledCheckbox = document.getElementById(`schedule-enabled-${modelSafeId}`);
+    const maxDurationInput = document.getElementById(`max-duration-${modelSafeId}`);
+    const targetSelect = document.getElementById(`optimize-target-${modelSafeId}`);
+    const benchCurrentConfigCheckbox = document.getElementById(`bench-current-config-${modelSafeId}`);
+    const scheduleConfigDiv = document.getElementById(`schedule-config-${modelSafeId}`);
+    const scheduleSaveBtn = document.getElementById(`schedule-save-${modelSafeId}`);
+
+    if (!scheduleDatetimeInput || !scheduleRecurrenceSelect || !scheduleTimezoneSelect) return;
+
+    const scheduledTime = scheduleDatetimeInput.value;
+    if (!scheduledTime) {
+      alert("Please select a date and time for the scheduled benchmark.");
+      return;
+    }
+
+    // Validate scheduled time is in the future
+    const scheduledDate = new Date(scheduledTime);
+    const now = new Date();
+    if (scheduledDate <= now) {
+      alert("Scheduled time must be in the future.");
+      return;
+    }
+
+    // Build current config if checkbox is checked
+    let currentConfig = null;
+    if (benchCurrentConfigCheckbox && benchCurrentConfigCheckbox.checked) {
+      currentConfig = {};
+      content.querySelectorAll(".meta-input").forEach((input) => {
+        const field = input.dataset.field;
+        if (field) {
+          let value;
+          if (input.type === "checkbox") {
+            value = input.checked;
+          } else if (input.tagName === "SELECT") {
+            value = input.value;
+          } else {
+            value = input.value;
+            if (value !== "" && !isNaN(value)) {
+              value = parseFloat(value);
+            }
+          }
+          const fieldMap = {
+            "gpu_layers": "n_gpu_layers",
+            "threads_batch": "threads_batch",
+            "flash_attn": "flash_attn",
+            "cache_type_k": "cache_type_k",
+            "cache_type_v": "cache_type_v",
+            "numa": "numa",
+            "numa_value": "numa_value",
+            "cpu_affinity": "cpu_affinity",
+            "cpu_strict": "cpu_strict",
+            "batch_size": "batch_size",
+            "ubatch_size": "ubatch_size",
+            "threads": "threads",
+            "ctx_size": "ctx_size",
+            "parallel": "parallel",
+            "spec_type": "spec_type",
+            "spec_draft_n_max": "spec_draft_n_max",
+            "cache_reuse": "cache_reuse",
+            "cache_ram": "cache_ram",
+            "swa_full": "swa_full",
+          };
+          const mappedField = fieldMap[field] || field;
+          currentConfig[mappedField] = value;
+        }
+      });
+    }
+
+    const requestBody = {
+      model: modelName,
+      scheduled_time: scheduledTime,
+      recurrence: scheduleRecurrenceSelect.value,
+      timezone: scheduleTimezoneSelect.value,
+      run_when_idle: scheduleRunWhenIdleCheckbox ? scheduleRunWhenIdleCheckbox.checked : false,
+      enabled: scheduleEnabledCheckbox ? scheduleEnabledCheckbox.checked : true,
+      max_duration_sec: parseInt(maxDurationInput.value, 10) || 0,
+      target: targetSelect.value || "balanced",
+      test_current_config: benchCurrentConfigCheckbox ? benchCurrentConfigCheckbox.checked : false,
+      current_config: currentConfig,
+    };
+
+    scheduleSaveBtn.disabled = true;
+    scheduleSaveBtn.textContent = "Saving...";
+
+    try {
+      const resp = await fetch("/api/benchmark-schedule", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(requestBody),
+      });
+
+      const result = await resp.json();
+
+      if (!resp.ok) {
+        throw new Error(result.error || "Failed to schedule benchmark");
+      }
+
+      alert("Benchmark scheduled successfully!");
+      scheduleConfigDiv.style.display = "none";
+      loadScheduledBenchmarks(modelName, modelSafeId);
+    } catch (err) {
+      console.error("Failed to schedule benchmark:", err);
+      alert(`Failed to schedule benchmark: ${err.message}`);
+    } finally {
+      scheduleSaveBtn.disabled = false;
+      scheduleSaveBtn.textContent = "💾 Save Schedule";
+    }
+  }
+
+  /**
+   * Cancel a scheduled benchmark
+   * @param {string} modelName - Model name
+   * @param {string} modelSafeId - Safe ID for DOM elements
+   * @param {string} scheduleId - Schedule ID to cancel
+   */
+  async function cancelScheduledBenchmark(modelName, modelSafeId, scheduleId) {
+    if (!confirm("Are you sure you want to cancel this scheduled benchmark?")) {
+      return;
+    }
+
+    try {
+      const resp = await fetch("/api/benchmark-schedule/cancel", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model: modelName, schedule_id: scheduleId }),
+      });
+
+      const result = await resp.json();
+
+      if (!resp.ok) {
+        throw new Error(result.error || "Failed to cancel scheduled benchmark");
+      }
+
+      alert("Scheduled benchmark cancelled.");
+      loadScheduledBenchmarks(modelName, modelSafeId);
+    } catch (err) {
+      console.error("Failed to cancel scheduled benchmark:", err);
+      alert(`Failed to cancel scheduled benchmark: ${err.message}`);
+    }
+  }
+
+  /**
+   * View scheduled benchmark details
+   * @param {string} modelName - Model name
+   * @param {string} modelSafeId - Safe ID for DOM elements
+   * @param {string} scheduleId - Schedule ID to view
+   */
+  async function viewScheduledBenchmarkDetails(modelName, modelSafeId, scheduleId) {
+    try {
+      const resp = await fetch("/api/benchmark-scheduled", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model: modelName }),
+      });
+
+      const result = await resp.json();
+
+      if (!resp.ok) {
+        throw new Error(result.error || "Failed to load scheduled benchmarks");
+      }
+
+      const schedule = (result.scheduled || []).find(s => s.id === scheduleId);
+      if (!schedule) {
+        alert("Schedule not found.");
+        return;
+      }
+
+      const details = `
+Scheduled Benchmark Details:
+- ID: ${schedule.id}
+- Status: ${schedule.status}
+- Recurrence: ${schedule.recurrence || "once"}
+- Next Run: ${schedule.next_run ? new Date(schedule.next_run).toLocaleString() : "N/A"}
+- Timezone: ${schedule.timezone || "local"}
+- Run When Idle: ${schedule.run_when_idle ? "Yes" : "No"}
+- Enabled: ${schedule.enabled !== false ? "Yes" : "No"}
+- Max Duration: ${schedule.max_duration_sec || 0} seconds
+- Target: ${schedule.target || "balanced"}
+- Test Current Config: ${schedule.test_current_config ? "Yes" : "No"}
+- Created: ${schedule.created_at ? new Date(schedule.created_at).toLocaleString() : "N/A"}
+      `.trim();
+
+      alert(details);
+    } catch (err) {
+      console.error("Failed to view scheduled benchmark details:", err);
+      alert(`Failed to load details: ${err.message}`);
+    }
+  }
+
   /**
    * Connect to SSE progress stream and update UI elements.
    * Returns a cleanup function to close the connection.
