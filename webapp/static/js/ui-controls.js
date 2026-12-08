@@ -3283,11 +3283,19 @@ Scheduled Benchmark Details:
         const configsSuccessful = result.configs_successful || 0;
         const duration = result.duration_sec || 0;
         const attempt = run.attempt || 1;
+        // Platform and backend from the run
+        const platform = run.platform || result.platform || "N/A";
+        const backend = run.backend || result.backend || "N/A";
+        // Total runtime for the entire run (including warmup, etc.)
+        const totalRuntime = run.total_runtime_sec || result.total_runtime_sec || duration;
         
         details += `--- Run ${history.length - idx} (${date}) ---\n`;
         details += `Status: ${status}\n`;
+        details += `Platform: ${platform}\n`;
+        details += `Backend: ${backend}\n`;
         details += `Configs Tested: ${configsTested} (${configsSuccessful} successful)\n`;
-        details += `Duration: ${duration.toFixed(1)}s\n`;
+        details += `Benchmark Duration: ${duration.toFixed(1)}s\n`;
+        details += `Total Runtime: ${totalRuntime.toFixed(1)}s\n`;
         details += `Attempt: ${attempt}\n`;
         
         if (result.optimal_settings) {
