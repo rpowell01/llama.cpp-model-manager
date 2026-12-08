@@ -3956,14 +3956,34 @@ Scheduled Benchmark Details:
         target: targetSelect.value || "throughput",
       };
 
+      // Check if "Run benchmark using currently defined property values" is checked
+      const benchCurrentConfigCheckbox = document.getElementById(`bench-current-config-${modelSafeId}`);
+      const useCurrentConfig = benchCurrentConfigCheckbox && benchCurrentConfigCheckbox.checked;
+
       // Get platform and backend selection for benchmarking
       const benchPlatformSelect = document.getElementById(`bench-platform-${modelSafeId}`);
       const benchBackendSelect = document.getElementById(`bench-backend-${modelSafeId}`);
-      if (benchPlatformSelect && benchPlatformSelect.value !== "auto") {
-        requestBody.platform = benchPlatformSelect.value;
-      }
-      if (benchBackendSelect && benchBackendSelect.value !== "auto") {
-        requestBody.backend = benchBackendSelect.value;
+
+      if (useCurrentConfig) {
+        // Use model's configured platform and backend from basic configuration
+        const basicPlatformSelect = document.querySelector('select[data-field="llama_cpp_platform"]');
+        const basicBackendSelect = document.querySelector('select[data-field="llama_cpp_backend"]');
+        if (basicPlatformSelect && basicPlatformSelect.value !== "auto") {
+          requestBody.platform = basicPlatformSelect.value;
+        }
+        if (basicBackendSelect && basicBackendSelect.value !== "auto") {
+          requestBody.backend = basicBackendSelect.value;
+        }
+      } else {
+        // Use benchmarking section dropdowns
+        const benchPlatformSelect = document.getElementById(`bench-platform-${modelSafeId}`);
+        const benchBackendSelect = document.getElementById(`bench-backend-${modelSafeId}`);
+        if (benchPlatformSelect && benchPlatformSelect.value !== "auto") {
+          requestBody.platform = benchPlatformSelect.value;
+        }
+        if (benchBackendSelect && benchBackendSelect.value !== "auto") {
+          requestBody.backend = benchBackendSelect.value;
+        }
       }
 
       const fetchPromise = fetch("/api/benchmark-deep-sweep", {
