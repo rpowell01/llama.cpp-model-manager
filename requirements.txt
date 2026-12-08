@@ -5,3 +5,4 @@ python-dotenv>=1.0.0
 gpu-detector
 psutil>=5.9.0
 gguf>=0.10.0
+croniter>=2.0.0

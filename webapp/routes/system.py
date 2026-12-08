@@ -2759,17 +2759,33 @@ def _execute_benchmark(schedule_id: str, schedule: dict, manual_run: bool = Fals
     
     # Check if model is running and run_when_idle is True
     if schedule.get("run_when_idle", False):
-        from webapp.routes.status import get_status_registry
-        from webapp.processes import _check_model_ready
-        registry = get_status_registry()
-        model_obj = registry.get_model(model_name)
-        port = getattr(model_obj, 'port', 0) if model_obj else model_info.get("port", 0)
-        if port and _check_model_ready(port, model_name):
+        from webapp.state import is_model_serving, is_system_idle
+        
+        # Check if model is serving requests
+        is_serving, serving_reason = is_model_serving(model_name, model_info)
+        if is_serving:
             log.info(f"Model '{model_name}' is currently serving requests, skipping scheduled benchmark (run_when_idle=True)")
             _update_schedule_after_run(schedule_id, {
                 "status": "scheduled",
                 "last_run": datetime.now(timezone.utc).isoformat(),
-                "last_result": {"skipped": True, "reason": "model_serving_requests"},
+                "last_result": {"skipped": True, "reason": serving_reason},
+            })
+            # Recalculate next run
+            schedules = load_scheduled_benchmarks()
+            if schedule_id in schedules:
+                next_run = _calculate_next_run(schedules[schedule_id]["schedule_type"], schedules[schedule_id]["run_at"])
+                schedules[schedule_id]["next_run"] = next_run.isoformat() if next_run else None
+                save_scheduled_benchmarks(schedules)
+            return
+        
+        # Also check system idle state
+        is_idle, idle_reason = is_system_idle()
+        if not is_idle:
+            log.info(f"System not idle, skipping scheduled benchmark (run_when_idle=True): {idle_reason}")
+            _update_schedule_after_run(schedule_id, {
+                "status": "scheduled",
+                "last_run": datetime.now(timezone.utc).isoformat(),
+                "last_result": {"skipped": True, "reason": idle_reason},
             })
             # Recalculate next run
             schedules = load_scheduled_benchmarks()

@@ -8,7 +8,15 @@ import logging
 import queue
 from pathlib import Path
 from collections import deque
+from dataclasses import dataclass
+from typing import Optional, Tuple
 from webapp.config import BASE_DIR, LOG_FILE
+
+try:
+    import psutil
+    PSUTIL_AVAILABLE = True
+except ImportError:
+    PSUTIL_AVAILABLE = False
 
 log = logging.getLogger("llamaweb")
 
@@ -39,6 +47,140 @@ _log_dedup_lock = threading.Lock()
 # SSE client connections for log streaming
 _sse_clients: list = []
 _sse_clients_lock = threading.Lock()
+
+
+# ==============================================================================
+# System Idle Detection Utilities
+# ==============================================================================
+
+@dataclass
+class IdleThresholds:
+    """Thresholds for determining system idle state."""
+    cpu_idle_threshold: float = 20.0      # CPU usage percentage
+    memory_idle_threshold: float = 80.0   # Memory usage percentage
+    check_interval: int = 60              # seconds between checks
+
+
+class SystemIdleDetector:
+    """
+    Detects system idle state for "run when idle" scheduling.
+    
+    Checks:
+    - CPU usage < threshold (default 20%)
+    - Memory usage < threshold (default 80%)
+    - No active user sessions (on Linux/WSL)
+    """
+    
+    def __init__(self, thresholds: Optional[IdleThresholds] = None):
+        self.thresholds = thresholds or IdleThresholds()
+        self._last_check = 0.0
+        self._cached_result: Optional[Tuple[bool, str]] = None
+        self._lock = threading.Lock()
+    
+    def is_system_idle(self) -> Tuple[bool, str]:
+        """
+        Check if system is idle enough to run benchmarks.
+        
+        Returns:
+            Tuple of (is_idle, reason)
+        """
+        if not PSUTIL_AVAILABLE:
+            return True, "psutil not available - assuming idle"
+        
+        now = time.time()
+        # Cache result for CHECK_INTERVAL seconds
+        with self._lock:
+            if now - self._last_check < self.thresholds.check_interval and self._cached_result is not None:
+                return self._cached_result
+        
+        try:
+            # Check CPU usage (average over 1 second)
+            cpu_percent = psutil.cpu_percent(interval=1.0)
+            if cpu_percent >= self.thresholds.cpu_idle_threshold:
+                result = (False, f"CPU usage {cpu_percent:.1f}% >= {self.thresholds.cpu_idle_threshold}%")
+                with self._lock:
+                    self._cached_result = result
+                    self._last_check = now
+                return result
+            
+            # Check memory usage
+            memory = psutil.virtual_memory()
+            memory_percent = memory.percent
+            if memory_percent >= self.thresholds.memory_idle_threshold:
+                result = (False, f"Memory usage {memory_percent:.1f}% >= {self.thresholds.memory_idle_threshold}%")
+                with self._lock:
+                    self._cached_result = result
+                    self._last_check = now
+                return result
+            
+            # Check for active user sessions
+            if hasattr(psutil, 'users'):
+                users = psutil.users()
+                # Filter out system/service accounts
+                active_users = [u for u in users if u.name not in ('root', 'systemd', 'daemon')]
+                if active_users:
+                    user_names = ", ".join(u.name for u in active_users)
+                    result = (False, f"Active user sessions: {user_names}")
+                    with self._lock:
+                        self._cached_result = result
+                        self._last_check = now
+                    return result
+            
+            result = (True, "System is idle")
+            with self._lock:
+                self._cached_result = result
+                self._last_check = now
+            return result
+            
+        except Exception as e:
+            log.warning(f"Error checking system idle state: {e}")
+            # On error, assume idle to not block benchmarks
+            result = (True, f"Error checking idle state: {e}")
+            with self._lock:
+                self._cached_result = result
+                self._last_check = now
+            return result
+    
+    def is_model_serving(self, model_name: str, model_info: dict) -> Tuple[bool, str]:
+        """
+        Check if a specific model is currently serving requests.
+        
+        This is the existing check for run_when_idle.
+        """
+        try:
+            from webapp.routes.status import get_status_registry
+            from webapp.processes import _check_model_ready
+            
+            registry = get_status_registry()
+            model_obj = registry.get_model(model_name)
+            port = getattr(model_obj, 'port', 0) if model_obj else model_info.get("port", 0)
+            
+            if port and _check_model_ready(port, model_name):
+                return True, "model_serving_requests"
+            
+            return False, "model_not_serving"
+        except Exception as e:
+            log.warning(f"Error checking if model {model_name} is serving: {e}")
+            return False, f"check_error: {e}"
+
+
+# Global idle detector instance
+_idle_detector = SystemIdleDetector()
+
+
+def get_idle_detector() -> SystemIdleDetector:
+    """Get the global system idle detector instance."""
+    return _idle_detector
+
+
+def is_system_idle() -> Tuple[bool, str]:
+    """Convenience function to check system idle state."""
+    return _idle_detector.is_system_idle()
+
+
+def is_model_serving(model_name: str, model_info: dict) -> Tuple[bool, str]:
+    """Convenience function to check if model is serving requests."""
+    return _idle_detector.is_model_serving(model_name, model_info)
 
 
 def log_event(action: str, model: str, port: int | str, pid: int | str | None, status: str) -> None:
