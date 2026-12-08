@@ -2916,11 +2916,140 @@ content.querySelectorAll('.panel-section h3').forEach(h3 => {
       default:
         return isoDateTime;
     }
+}
+  
+  /**
+   * Save a scheduled benchmark
+   * @param {string} modelName - Model name
+   * @param {string} modelSafeId - Safe ID for DOM elements
+   * @param {HTMLElement} content - Panel content container
+   */
+  async function saveScheduledBenchmark(modelName, modelSafeId, content) {
+    const scheduleDatetimeInput = document.getElementById(`schedule-datetime-${modelSafeId}`);
+    const scheduleRecurrenceSelect = document.getElementById(`schedule-recurrence-${modelSafeId}`);
+    const scheduleTimezoneSelect = document.getElementById(`schedule-timezone-${modelSafeId}`);
+    const scheduleRunWhenIdleCheckbox = document.getElementById(`schedule-run-when-idle-${modelSafeId}`);
+    const scheduleEnabledCheckbox = document.getElementById(`schedule-enabled-${modelSafeId}`);
+    const maxDurationInput = document.getElementById(`max-duration-${modelSafeId}`);
+    const targetSelect = document.getElementById(`optimize-target-${modelSafeId}`);
+    const benchCurrentConfigCheckbox = document.getElementById(`bench-current-config-${modelSafeId}`);
+    const scheduleConfigDiv = document.getElementById(`schedule-config-${modelSafeId}`);
+    const scheduleSaveBtn = document.getElementById(`schedule-save-${modelSafeId}`);
+
+    if (!scheduleDatetimeInput || !scheduleRecurrenceSelect || !scheduleTimezoneSelect) return;
+
+    const scheduledTime = scheduleDatetimeInput.value;
+    if (!scheduledTime) {
+      alert("Please select a date and time for the scheduled benchmark.");
+      return;
+    }
+
+    // Validate scheduled time is in the future
+    const scheduledDate = new Date(scheduledTime);
+    const now = new Date();
+    if (scheduledDate <= now) {
+      alert("Scheduled time must be in the future.");
+      return;
+    }
+
+    // Build current config if checkbox is checked
+    let currentConfig = null;
+    if (benchCurrentConfigCheckbox && benchCurrentConfigCheckbox.checked) {
+      currentConfig = {};
+      content.querySelectorAll(".meta-input").forEach((input) => {
+        const field = input.dataset.field;
+        if (field) {
+          let value;
+          if (input.type === "checkbox") {
+            value = input.checked;
+          } else if (input.tagName === "SELECT") {
+            value = input.value;
+          } else {
+            value = input.value;
+            if (value !== "" && !isNaN(value)) {
+              value = parseFloat(value);
+            }
+          }
+          const fieldMap = {
+            "gpu_layers": "n_gpu_layers",
+            "threads_batch": "threads_batch",
+            "flash_attn": "flash_attn",
+            "cache_type_k": "cache_type_k",
+            "cache_type_v": "cache_type_v",
+            "numa": "numa",
+            "numa_value": "numa_value",
+            "cpu_affinity": "cpu_affinity",
+            "cpu_strict": "cpu_strict",
+            "batch_size": "batch_size",
+            "ubatch_size": "ubatch_size",
+            "threads": "threads",
+            "ctx_size": "ctx_size",
+            "parallel": "parallel",
+            "spec_type": "spec_type",
+            "spec_draft_n_max": "spec_draft_n_max",
+            "cache_reuse": "cache_reuse",
+            "cache_ram": "cache_ram",
+            "swa_full": "swa_full",
+          };
+          const mappedField = fieldMap[field] || field;
+          currentConfig[mappedField] = value;
+        }
+      });
+    }
+
+    const requestBody = {
+      model: modelName,
+      schedule_type: scheduleRecurrenceSelect.value,
+      run_at: formatRunAtForScheduleType(scheduledTime, scheduleRecurrenceSelect.value),
+      run_when_idle: scheduleRunWhenIdleCheckbox ? scheduleRunWhenIdleCheckbox.checked : false,
+      enabled: scheduleEnabledCheckbox ? scheduleEnabledCheckbox.checked : true,
+      max_duration_sec: parseInt(maxDurationInput.value, 10) || 0,
+      optimization_target: targetSelect.value || "balanced",
+      test_current_config: benchCurrentConfigCheckbox ? benchCurrentConfigCheckbox.checked : false,
+      current_config: currentConfig,
+    };
+
+    // Get platform and backend selection for benchmarking
+    const benchPlatformSelect = document.getElementById(`bench-platform-${modelSafeId}`);
+    const benchBackendSelect = document.getElementById(`bench-backend-${modelSafeId}`);
+    if (benchPlatformSelect && benchPlatformSelect.value !== "auto") {
+      requestBody.platform = benchPlatformSelect.value;
+    }
+    if (benchBackendSelect && benchBackendSelect.value !== "auto") {
+      requestBody.backend = benchBackendSelect.value;
+    }
+
+    scheduleSaveBtn.disabled = true;
+    scheduleSaveBtn.textContent = "Saving...";
+
+    try {
+      const resp = await fetch("/api/benchmark-schedule", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(requestBody),
+      });
+
+      const result = await resp.json();
+
+      if (!resp.ok) {
+        throw new Error(result.error || "Failed to schedule benchmark");
+      }
+
+      alert("Benchmark scheduled successfully!");
+      scheduleConfigDiv.style.display = "none";
+      loadScheduledBenchmarks(modelName, modelSafeId);
+    } catch (err) {
+      console.error("Failed to schedule benchmark:", err);
+      alert(`Failed to schedule benchmark: ${err.message}`);
+    } finally {
+      scheduleSaveBtn.disabled = false;
+      scheduleSaveBtn.textContent = "💾 Save Schedule";
+    }
   }
   
   /**
    * Save a scheduled benchmark
-    const scheduleDatetimeInput = document.getElementById(`schedule-datetime-${modelSafeId}`);
+   const scheduleDatetimeInput = document.getElementById(`schedule-datetime-${modelSafeId}`);
     const scheduleRecurrenceSelect = document.getElementById(`schedule-recurrence-${modelSafeId}`);
     const scheduleTimezoneSelect = document.getElementById(`schedule-timezone-${modelSafeId}`);
     const scheduleRunWhenIdleCheckbox = document.getElementById(`schedule-run-when-idle-${modelSafeId}`);
