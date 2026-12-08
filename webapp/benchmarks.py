@@ -231,8 +231,10 @@ class BenchmarkRunner:
         cmd.extend(["--flash-attn", config.flash_attn])
 
         # MoE CPU offloading (n-cpu-moe)
+        log.debug(f"n_cpu_moe check: config.n_cpu_moe = {config.n_cpu_moe}")
         if config.n_cpu_moe and config.n_cpu_moe > 0:
             cmd.extend(["-ncmoe", str(config.n_cpu_moe)])
+            log.debug(f"Added -ncmoe {config.n_cpu_moe} to command")
 
         if is_batched:
             # threads_batch (-tb) is a llama-server/llama-batched-bench parameter
@@ -604,7 +606,7 @@ class BenchmarkRunner:
         if repetitions is not None:
             config.repetitions = repetitions
 
-        log.info(f"Starting llama-batched-bench for model: {model_path}")
+        log.info(f"Starting llama-batched-bench for model: {model_path}, n_cpu_moe={config.n_cpu_moe}")
         result = self._run_benchmark(self._batched_bench_binary, config, is_batched=True)
 
         if not result.success:
@@ -644,6 +646,7 @@ class BenchmarkRunner:
             n_gen=config_dict.get("n_gen", 128),
             n_cpu_moe=config_dict.get("n_cpu_moe", 0),
         )
+        log.debug(f"_dict_to_config: read n_cpu_moe={config_dict.get('n_cpu_moe', 0)} from config_dict")
 
     @staticmethod
     def parse_output(

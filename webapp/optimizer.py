@@ -1415,6 +1415,7 @@ class BenchmarkOptimizer:
             effective_backend = backend if backend is not None else self._backend
             runner = BenchmarkRunner(platform=effective_platform, backend=effective_backend, cancel_callback=cancel_callback)
             self._active_runner = runner
+            log.info(f"Deep sweep: passing n_cpu_moe={n_cpu_moe} to batched bench")
             try:
                 bench_result = runner.run_llama_batched_bench(model_path, {
                     "n_gpu_layers": base_config.get("n_gpu_layers", 99),
