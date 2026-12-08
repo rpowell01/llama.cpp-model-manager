@@ -591,11 +591,11 @@ def api_set_binary_preference():
             "current_binary": binary_path,
             "is_windows_binary": is_windows_binary,
             "is_linux_binary": is_linux_binary,
-        "message": f"Switched to {'Linux' if is_linux_binary else 'Windows'} binary"
-    })
-except Exception as e:
-    log.exception("Failed to set binary preference")
-    return jsonify({"error": str(e)}), 500
+            "message": f"Switched to {'Linux' if is_linux_binary else 'Windows'} binary"
+        })
+    except Exception as e:
+        log.exception("Failed to set binary preference")
+        return jsonify({"error": str(e)}), 500
 
 
 @system_bp.route("/api/platform-backend-config", methods=["GET"])
