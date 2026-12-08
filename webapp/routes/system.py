@@ -1286,8 +1286,8 @@ def api_benchmark_history():
         return jsonify({"error": f"Failed to resolve model path: {e}"}), 500
     
     try:
+        from webapp.optimizer import BenchmarkOptimizer
         hardware_info = get_hardware_info()
-        
         optimizer = BenchmarkOptimizer(config.BENCHMARK_CACHE_DIR)
         
         # Get full history using new method
