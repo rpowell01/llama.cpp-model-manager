@@ -1141,6 +1141,18 @@ def get_benchmark_binaries(platform: str | None = None, backend: str | None = No
     # Get the directory for this platform/backend combination
     bench_dir_str = get_platform_backend_dir(platform, backend)
     
+    # If no specific directory configured for this platform/backend, fall back to global default directory
+    if not bench_dir_str:
+        config = _load_platform_backend_config()
+        global_default = config.get("global_default", "")
+        if global_default:
+            parts = global_default.split("-")
+            if len(parts) == 2:
+                global_platform, global_backend = parts[0], parts[1]
+                # Only use global default directory if it matches the requested platform
+                if global_platform == platform:
+                    bench_dir_str = get_platform_backend_dir(global_platform, global_backend)
+    
     # If no specific directory configured, fall back to standard search paths
     search_dirs = []
     
