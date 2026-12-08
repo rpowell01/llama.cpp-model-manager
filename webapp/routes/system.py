@@ -591,10 +591,28 @@ def api_set_binary_preference():
             "current_binary": binary_path,
             "is_windows_binary": is_windows_binary,
             "is_linux_binary": is_linux_binary,
-            "message": f"Switched to {'Linux' if is_linux_binary else 'Windows'} binary"
+        "message": f"Switched to {'Linux' if is_linux_binary else 'Windows'} binary"
+    })
+except Exception as e:
+    log.exception("Failed to set binary preference")
+    return jsonify({"error": str(e)}), 500
+
+
+@system_bp.route("/api/platform-backend-config", methods=["GET"])
+def api_get_platform_backend_config():
+    """Get the platform/backend configuration including global default."""
+    try:
+        import webapp.config as config
+        config_data = config._load_platform_backend_config()
+        # Return only the needed fields
+        return jsonify({
+            "global_default": config_data.get("global_default", ""),
+            "directories": {k: v for k, v in config_data.items() 
+                          if k in config.PLATFORM_BACKEND_COMBINATIONS and v},
+            "llama_release": config_data.get("llama_release", "")
         })
     except Exception as e:
-        log.exception("Failed to set binary preference")
+        log.exception("Failed to get platform/backend config")
         return jsonify({"error": str(e)}), 500
 
 

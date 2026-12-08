@@ -3961,30 +3961,46 @@ Scheduled Benchmark Details:
       const useCurrentConfig = benchCurrentConfigCheckbox && benchCurrentConfigCheckbox.checked;
 
       // Get platform and backend selection for benchmarking
-      const benchPlatformSelect = document.getElementById(`bench-platform-${modelSafeId}`);
-      const benchBackendSelect = document.getElementById(`bench-backend-${modelSafeId}`);
+      let platformValue = null;
+      let backendValue = null;
 
       if (useCurrentConfig) {
         // Use model's configured platform and backend from basic configuration
         const basicPlatformSelect = document.querySelector('select[data-field="llama_cpp_platform"]');
         const basicBackendSelect = document.querySelector('select[data-field="llama_cpp_backend"]');
+        
+        // If basic config is "auto", fall back to global default from config
         if (basicPlatformSelect && basicPlatformSelect.value !== "auto") {
-          requestBody.platform = basicPlatformSelect.value;
+          platformValue = basicPlatformSelect.value;
         }
         if (basicBackendSelect && basicBackendSelect.value !== "auto") {
-          requestBody.backend = basicBackendSelect.value;
+          backendValue = basicBackendSelect.value;
+        }
+        
+        // If basic config is "auto", fall back to global default
+        if (!platformValue || !backendValue) {
+          const config = await fetch("/api/platform-backend-config").then(r => r.json()).catch(() => ({}));
+          if (config.global_default) {
+            const [globalPlatform, globalBackend] = config.global_default.split("-");
+            platformValue = platformValue || globalPlatform;
+            backendValue = backendValue || globalBackend;
+          }
         }
       } else {
         // Use benchmarking section dropdowns
         const benchPlatformSelect = document.getElementById(`bench-platform-${modelSafeId}`);
         const benchBackendSelect = document.getElementById(`bench-backend-${modelSafeId}`);
         if (benchPlatformSelect && benchPlatformSelect.value !== "auto") {
-          requestBody.platform = benchPlatformSelect.value;
+          platformValue = benchPlatformSelect.value;
         }
         if (benchBackendSelect && benchBackendSelect.value !== "auto") {
-          requestBody.backend = benchBackendSelect.value;
+          backendValue = benchBackendSelect.value;
         }
       }
+
+      // Add platform/backend to request body if determined
+      if (platformValue) requestBody.platform = platformValue;
+      if (backendValue) requestBody.backend = backendValue;
 
       const fetchPromise = fetch("/api/benchmark-deep-sweep", {
         method: "POST",
