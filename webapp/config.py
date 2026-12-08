@@ -1085,7 +1085,7 @@ def get_platform_backend_dir(platform: str, backend: str) -> str:
     if platform == "auto" or backend == "auto":
         global_default = config.get("global_default", "")
         if global_default:
-            parts = global_default.split("-")
+            parts = global_default.split(":")
             if len(parts) == 2:
                 platform = parts[0]
                 backend = parts[1]
@@ -1127,7 +1127,7 @@ def get_benchmark_binaries(platform: str | None = None, backend: str | None = No
         config = _load_platform_backend_config()
         global_default = config.get("global_default", "")
         if global_default:
-            parts = global_default.split("-")
+            parts = global_default.split(":")
             if len(parts) == 2:
                 platform = platform or parts[0]
                 backend = backend or parts[1]
@@ -1150,7 +1150,7 @@ def get_benchmark_binaries(platform: str | None = None, backend: str | None = No
         config = _load_platform_backend_config()
         global_default = config.get("global_default", "")
         if global_default:
-            parts = global_default.split("-")
+            parts = global_default.split(":")
             if len(parts) == 2:
                 global_platform, global_backend = parts[0], parts[1]
                 # Only use global default directory if it matches the requested platform
