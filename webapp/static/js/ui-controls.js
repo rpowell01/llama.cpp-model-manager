@@ -5286,13 +5286,22 @@ Scheduled Benchmark Details:
             btn.dataset.pinned = newPinned;
             btn.textContent = newPinned ? '📌 Unpin' : '📌 Pin';
             
-            // Update the run item styling
+              // Update the run item styling
             const runItem = btn.closest('.history-run-item');
             if (runItem) {
               if (newPinned) {
                 runItem.style.borderColor = 'var(--blue)';
                 runItem.style.background = 'var(--blue)10';
-                runItem.querySelector('.chip[style*="blue"]').style.display = 'inline-block';
+                // Add pin chip if it doesn't exist
+                let pinChip = runItem.querySelector('.chip[style*="blue"]');
+                if (!pinChip) {
+                  pinChip = document.createElement('span');
+                  pinChip.className = 'chip';
+                  pinChip.style.cssText = 'background: var(--blue)20; color: var(--blue);';
+                  pinChip.textContent = '📌 Pinned';
+                  runItem.querySelector('div[style*="flex"]').appendChild(pinChip);
+                }
+                pinChip.style.display = 'inline-block';
               } else {
                 runItem.style.borderColor = 'var(--surface3)';
                 runItem.style.background = '';
