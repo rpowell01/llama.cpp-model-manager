@@ -1117,6 +1117,10 @@ def get_benchmark_binaries(platform: str | None = None, backend: str | None = No
         Dictionary with 'llama_bench', 'llama_batched_bench', and 'llama_cli' keys
         mapping to Path objects or None if not found.
     """
+    # Track whether platform/backend were explicitly provided (not None)
+    explicit_platform = platform is not None
+    explicit_backend = backend is not None
+    
     # Resolve platform/backend to actual values
     if platform is None or backend is None:
         # Use global default
@@ -1153,26 +1157,37 @@ def get_benchmark_binaries(platform: str | None = None, backend: str | None = No
                 if global_platform == platform:
                     bench_dir_str = get_platform_backend_dir(global_platform, global_backend)
     
-    # If no specific directory configured, fall back to standard search paths
-    search_dirs = []
-    
-    if bench_dir_str:
-        bench_dir = Path(bench_dir_str)
-        # Convert Windows paths to WSL paths when running in WSL
-        bench_dir = _convert_windows_path_to_wsl(bench_dir)
-        search_dirs.append(bench_dir)
-    
-    # Add standard search paths
-    llama_server_dir_env = os.getenv("LLAMA_SERVER_DIR")
-    if llama_server_dir_env:
-        search_dirs.append(_convert_windows_path_to_wsl(Path(llama_server_dir_env)))
-    
-    if WSL and get_effective_binary_preference():
-        if LLAMA_SERVER_DIR_LINUX:
-            search_dirs.append(Path(LLAMA_SERVER_DIR_LINUX))
-        search_dirs.append(DEFAULT_LINUX_BIN_DIR)
-    
-    search_dirs.append(BASE_DIR)
+    # If platform and backend were explicitly requested (not None), ONLY search in the configured directory
+    # Do NOT fall back to other backends/platforms
+    if explicit_platform and explicit_backend:
+        search_dirs = []
+        if bench_dir_str:
+            bench_dir = Path(bench_dir_str)
+            # Convert Windows paths to WSL paths when running in WSL
+            bench_dir = _convert_windows_path_to_wsl(bench_dir)
+            search_dirs.append(bench_dir)
+        # Do NOT add standard search paths - only search the explicitly requested platform/backend
+    else:
+        # Fallback behavior for auto-detection: search configured dir + standard paths
+        search_dirs = []
+        
+        if bench_dir_str:
+            bench_dir = Path(bench_dir_str)
+            # Convert Windows paths to WSL paths when running in WSL
+            bench_dir = _convert_windows_path_to_wsl(bench_dir)
+            search_dirs.append(bench_dir)
+        
+        # Add standard search paths
+        llama_server_dir_env = os.getenv("LLAMA_SERVER_DIR")
+        if llama_server_dir_env:
+            search_dirs.append(_convert_windows_path_to_wsl(Path(llama_server_dir_env)))
+        
+        if WSL and get_effective_binary_preference():
+            if LLAMA_SERVER_DIR_LINUX:
+                search_dirs.append(Path(LLAMA_SERVER_DIR_LINUX))
+            search_dirs.append(DEFAULT_LINUX_BIN_DIR)
+        
+        search_dirs.append(BASE_DIR)
     
     # Search for binaries
     llama_bench = None
