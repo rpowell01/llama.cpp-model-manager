@@ -5535,6 +5535,9 @@ Scheduled Benchmark Details:
     const canvas = modal.querySelector('#trend-chart');
     if (!canvas) return;
     
+    // Helper to resolve CSS custom properties for canvas
+    const getCssVar = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+    
     // Sort history by timestamp (oldest first for chart)
     const sortedHistory = [...history].sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
     
@@ -5561,7 +5564,7 @@ Scheduled Benchmark Details:
     if (chartData.length === 0) {
       const ctx = canvas.getContext('2d');
       ctx.font = '14px sans-serif';
-      ctx.fillStyle = 'var(--text2)';
+      ctx.fillStyle = getCssVar('--text2');
       ctx.textAlign = 'center';
       ctx.fillText('No successful benchmark data to chart', canvas.width / 2, canvas.height / 2);
       return;
@@ -5578,7 +5581,7 @@ Scheduled Benchmark Details:
     ctx.clearRect(0, 0, width, height);
     
     // Background
-    ctx.fillStyle = 'var(--surface2)';
+    ctx.fillStyle = getCssVar('--surface2');
     ctx.fillRect(0, 0, width, height);
     
     // Calculate scales
@@ -5603,7 +5606,7 @@ Scheduled Benchmark Details:
       
       // Y-axis labels
       const val = maxPlotVal - (i / gridLines) * plotValueRange;
-      ctx.fillStyle = 'var(--text2)';
+      ctx.fillStyle = getCssVar('--text2');
       ctx.font = '10px sans-serif';
       ctx.textAlign = 'right';
       ctx.fillText(val.toFixed(1), padding.left - 8, y + 3);
@@ -5649,7 +5652,7 @@ Scheduled Benchmark Details:
     
     // X-axis labels (show every Nth label to avoid crowding)
     const labelStep = Math.max(1, Math.ceil(chartData.length / 8));
-    ctx.fillStyle = 'var(--text2)';
+    ctx.fillStyle = getCssVar('--text2');
     ctx.font = '9px sans-serif';
     ctx.textAlign = 'center';
     
@@ -5670,7 +5673,7 @@ Scheduled Benchmark Details:
     ctx.save();
     ctx.translate(15, height / 2);
     ctx.rotate(-Math.PI / 2);
-    ctx.fillStyle = 'var(--text2)';
+    ctx.fillStyle = getCssVar('--text2');
     ctx.font = '11px sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText('Throughput (tok/s)', 0, 0);
@@ -5699,13 +5702,13 @@ Scheduled Benchmark Details:
     ctx.fillStyle = 'var(--text)';
     ctx.fillText('Regular run', padding.left + 140, legendY + 3);
     
-    // Tooltip on hover - use a separate overlay approach to avoid redraw recursion
+      // Tooltip on hover - use a separate overlay approach to avoid redraw recursion
     let tooltipData = null;
     
     const redrawChart = () => {
       // Clear and redraw base chart
       ctx.clearRect(0, 0, width, height);
-      ctx.fillStyle = 'var(--surface2)';
+      ctx.fillStyle = getCssVar('--surface2');
       ctx.fillRect(0, 0, width, height);
       
       // Grid lines
@@ -5718,7 +5721,7 @@ Scheduled Benchmark Details:
         ctx.lineTo(width - padding.right, y);
         ctx.stroke();
         const val = maxPlotVal - (i / gridLines) * plotValueRange;
-        ctx.fillStyle = 'var(--text2)';
+        ctx.fillStyle = getCssVar('--text2');
         ctx.font = '10px sans-serif';
         ctx.textAlign = 'right';
         ctx.fillText(val.toFixed(1), padding.left - 8, y + 3);
@@ -5755,7 +5758,7 @@ Scheduled Benchmark Details:
       
       // X-axis labels
       const labelStep = Math.max(1, Math.ceil(chartData.length / 8));
-      ctx.fillStyle = 'var(--text2)';
+      ctx.fillStyle = getCssVar('--text2');
       ctx.font = '9px sans-serif';
       ctx.textAlign = 'center';
       chartData.forEach((point, i) => {
@@ -5774,8 +5777,8 @@ Scheduled Benchmark Details:
       ctx.save();
       ctx.translate(15, height / 2);
       ctx.rotate(-Math.PI / 2);
-      ctx.fillStyle = 'var(--text2)';
-      ctx.font = '11px sans-serif';
+      ctx.fillStyle = getCssVar('--text2');
+      ctx.font = '10px sans-serif';
       ctx.textAlign = 'center';
       ctx.fillText('Throughput (tok/s)', 0, 0);
       ctx.restore();
@@ -5789,7 +5792,7 @@ Scheduled Benchmark Details:
       ctx.strokeStyle = '#fff';
       ctx.lineWidth = 2;
       ctx.stroke();
-      ctx.fillStyle = 'var(--text)';
+      ctx.fillStyle = getCssVar('--text');
       ctx.font = '10px sans-serif';
       ctx.textAlign = 'left';
       ctx.fillText('Pinned baseline', padding.left + 20, legendY + 3);
@@ -5820,11 +5823,11 @@ Scheduled Benchmark Details:
         
         ctx.fillStyle = 'rgba(0,0,0,0.9)';
         ctx.fillRect(tooltipX, tooltipY - boxHeight, boxWidth, boxHeight);
-        ctx.strokeStyle = 'var(--blue)';
+        ctx.strokeStyle = getCssVar('--blue');
         ctx.lineWidth = 1;
         ctx.strokeRect(tooltipX, tooltipY - boxHeight, boxWidth, boxHeight);
         
-        ctx.fillStyle = 'var(--text)';
+        ctx.fillStyle = getCssVar('--text');
         ctx.font = '11px sans-serif';
         ctx.textAlign = 'left';
         lines.forEach((line, i) => {
