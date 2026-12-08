@@ -2881,12 +2881,45 @@ content.querySelectorAll('.panel-section h3').forEach(h3 => {
   }
 
   /**
-   * Save a scheduled benchmark
-   * @param {string} modelName - Model name
-   * @param {string} modelSafeId - Safe ID for DOM elements
-   * @param {HTMLElement} content - Panel content container
+   * Format the run_at time string for the given schedule type.
+   * Backend expects different formats for each schedule_type:
+   * - once: ISO 8601 datetime (e.g., "2026-12-08T14:30:00Z")
+   * - daily: "HH:MM" (e.g., "14:30")
+   * - weekly: "DAY HH:MM" where DAY is Mon,Tue,Wed,Thu,Fri,Sat,Sun (e.g., "Mon 14:30")
+   * - monthly: "DD HH:MM" where DD is 1-31 (e.g., "15 14:30")
+   * @param {string} isoDateTime - ISO datetime string from datetime-local input
+   * @param {string} scheduleType - "once", "daily", "weekly", or "monthly"
+   * @returns {string} Formatted run_at string for the backend
    */
-  async function saveScheduledBenchmark(modelName, modelSafeId, content) {
+  function formatRunAtForScheduleType(isoDateTime, scheduleType) {
+    const date = new Date(isoDateTime);
+    if (isNaN(date.getTime())) return isoDateTime;
+    
+    const hours = String(date.getHours()).padStart(2, '0');
+    const minutes = String(date.getMinutes()).padStart(2, '0');
+    const timeStr = `${hours}:${minutes}`;
+    
+    switch (scheduleType) {
+      case "once":
+        // Return ISO 8601 with Z suffix
+        return date.toISOString();
+      case "daily":
+        // Just HH:MM
+        return timeStr;
+      case "weekly":
+        // DAY HH:MM (e.g., "Mon 14:30")
+        const dayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+        return `${dayNames[date.getDay()]} ${timeStr}`;
+      case "monthly":
+        // DD HH:MM (e.g., "15 14:30")
+        return `${date.getDate()} ${timeStr}`;
+      default:
+        return isoDateTime;
+    }
+  }
+  
+  /**
+   * Save a scheduled benchmark
     const scheduleDatetimeInput = document.getElementById(`schedule-datetime-${modelSafeId}`);
     const scheduleRecurrenceSelect = document.getElementById(`schedule-recurrence-${modelSafeId}`);
     const scheduleTimezoneSelect = document.getElementById(`schedule-timezone-${modelSafeId}`);
@@ -2961,13 +2994,12 @@ content.querySelectorAll('.panel-section h3').forEach(h3 => {
 
     const requestBody = {
       model: modelName,
-      scheduled_time: scheduledTime,
-      recurrence: scheduleRecurrenceSelect.value,
-      timezone: scheduleTimezoneSelect.value,
+      schedule_type: scheduleRecurrenceSelect.value,
+      run_at: formatRunAtForScheduleType(scheduledTime, scheduleRecurrenceSelect.value),
       run_when_idle: scheduleRunWhenIdleCheckbox ? scheduleRunWhenIdleCheckbox.checked : false,
       enabled: scheduleEnabledCheckbox ? scheduleEnabledCheckbox.checked : true,
       max_duration_sec: parseInt(maxDurationInput.value, 10) || 0,
-      target: targetSelect.value || "balanced",
+      optimization_target: targetSelect.value || "balanced",
       test_current_config: benchCurrentConfigCheckbox ? benchCurrentConfigCheckbox.checked : false,
       current_config: currentConfig,
     };
