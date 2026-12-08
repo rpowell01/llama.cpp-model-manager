@@ -2820,14 +2820,14 @@ content.querySelectorAll('.panel-section h3').forEach(h3 => {
     scheduledListDiv.innerHTML = scheduled.map(s => {
       const nextRun = s.next_run ? new Date(s.next_run).toLocaleString() : "N/A";
       const status = s.status || "pending";
-      const recurrenceLabel = s.recurrence ? s.recurrence.charAt(0).toUpperCase() + s.recurrence.slice(1) : "One-time";
+      const recurrenceLabel = s.schedule_type ? s.schedule_type.charAt(0).toUpperCase() + s.schedule_type.slice(1) : "One-time";
       const createdAt = s.created_at ? new Date(s.created_at).toLocaleString() : "N/A";
       const hasHistory = s.history && s.history.length > 0;
       const lastRun = s.last_run ? new Date(s.last_run).toLocaleString() : "Never";
       const runCount = s.run_count || 0;
 
       return `
-        <div class="scheduled-benchmark-item" data-schedule-id="${s.id}" style="
+        <div class="scheduled-benchmark-item" data-schedule-id="${s.schedule_id}" style="
           display: flex; flex-direction: column; gap: 0.5rem;
           padding: 0.75rem; background: var(--surface); border: 1px solid var(--surface2);
           border-radius: 6px; margin-bottom: 0.5rem;
@@ -2841,7 +2841,7 @@ content.querySelectorAll('.panel-section h3').forEach(h3 => {
             <span style="color: var(--muted); font-size: 0.7rem; margin-left: auto;">Created: ${createdAt}</span>
           </div>
           <div style="font-size: 0.75rem; color: var(--text2); font-family: monospace; padding-left: 2rem;">
-            Target: ${s.target || "balanced"} | Max Duration: ${s.max_duration_sec || 0}s | Timezone: ${s.timezone || "local"}
+            Target: ${s.target || "balanced"} | Max Duration: ${s.max_duration_sec || 0}s${s.timezone ? ` | Timezone: ${s.timezone}` : ""}
             ${s.run_when_idle ? " | Run when idle" : ""}
           </div>
           <div style="font-size: 0.7rem; color: var(--text3); padding-left: 2rem;">
@@ -2849,11 +2849,11 @@ content.querySelectorAll('.panel-section h3').forEach(h3 => {
           </div>
           <div style="display: flex; gap: 0.5rem; justify-content: flex-end; padding-left: 2rem;">
             ${status === "pending" ? `
-              <button type="button" class="btn-danger cancel-scheduled-btn" data-schedule-id="${s.id}" style="padding: 0.25rem 0.5rem; font-size: 0.75rem;">🗑️ Cancel</button>
+              <button type="button" class="btn-danger cancel-scheduled-btn" data-schedule-id="${s.schedule_id}" style="padding: 0.25rem 0.5rem; font-size: 0.75rem;">🗑️ Cancel</button>
             ` : ""}
-            <button type="button" class="btn-secondary view-scheduled-btn" data-schedule-id="${s.id}" style="padding: 0.25rem 0.5rem; font-size: 0.75rem;">👁 View Details</button>
+            <button type="button" class="btn-secondary view-scheduled-btn" data-schedule-id="${s.schedule_id}" style="padding: 0.25rem 0.5rem; font-size: 0.75rem;">👁 View Details</button>
             ${hasHistory ? `
-              <button type="button" class="btn-primary view-results-btn" data-schedule-id="${s.id}" style="padding: 0.25rem 0.5rem; font-size: 0.75rem;">📊 View Results</button>
+              <button type="button" class="btn-primary view-results-btn" data-schedule-id="${s.schedule_id}" style="padding: 0.25rem 0.5rem; font-size: 0.75rem;">📊 View Results</button>
             ` : ""}
           </div>
         </div>
