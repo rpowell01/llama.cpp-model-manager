@@ -1635,7 +1635,8 @@ class BenchmarkOptimizer:
                 # For 32 layers, head_dim=128, n_kv_heads=8: KV per token = 2 * 128 * 8 = 2048 bytes
                 # Total KV = batch * ctx * 2048 bytes (for non-shared prompt) or ctx * 2048 + batch * ctx * 2048 (shared)
                 # We'll use a conservative estimate: batch * ctx * 4 KB = GB
-                default_batch_sizes = [8192, 16384, 32768]
+                # Include smaller batch sizes for models with limited VRAM
+                default_batch_sizes = [1024, 2048, 4096, 8192, 16384, 32768]
                 if selected_batch_sizes:
                     batch_sizes = [bs for bs in selected_batch_sizes if bs <= max(ctx_sizes)]
                 else:
