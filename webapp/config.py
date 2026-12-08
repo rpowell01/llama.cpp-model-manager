@@ -1169,6 +1169,11 @@ def get_benchmark_binaries(platform: str | None = None, backend: str | None = No
         # Do NOT add standard search paths - only search the explicitly requested platform/backend
     else:
         # Fallback behavior for auto-detection: search configured dir + standard paths
+        # BUT: if global_default is set, respect it and don't search other backends
+        config = _load_platform_backend_config()
+        global_default = config.get("global_default", "")
+        has_global_default = bool(global_default)
+        
         search_dirs = []
         
         if bench_dir_str:
@@ -1177,17 +1182,20 @@ def get_benchmark_binaries(platform: str | None = None, backend: str | None = No
             bench_dir = _convert_windows_path_to_wsl(bench_dir)
             search_dirs.append(bench_dir)
         
-        # Add standard search paths
-        llama_server_dir_env = os.getenv("LLAMA_SERVER_DIR")
-        if llama_server_dir_env:
-            search_dirs.append(_convert_windows_path_to_wsl(Path(llama_server_dir_env)))
-        
-        if WSL and get_effective_binary_preference():
-            if LLAMA_SERVER_DIR_LINUX:
-                search_dirs.append(Path(LLAMA_SERVER_DIR_LINUX))
-            search_dirs.append(DEFAULT_LINUX_BIN_DIR)
-        
-        search_dirs.append(BASE_DIR)
+        # Only add standard search paths if NO global default is configured
+        # If global_default is set, respect it and don't search other backends
+        if not has_global_default:
+            # Add standard search paths
+            llama_server_dir_env = os.getenv("LLAMA_SERVER_DIR")
+            if llama_server_dir_env:
+                search_dirs.append(_convert_windows_path_to_wsl(Path(llama_server_dir_env)))
+            
+            if WSL and get_effective_binary_preference():
+                if LLAMA_SERVER_DIR_LINUX:
+                    search_dirs.append(Path(LLAMA_SERVER_DIR_LINUX))
+                search_dirs.append(DEFAULT_LINUX_BIN_DIR)
+            
+            search_dirs.append(BASE_DIR)
     
     # Search for binaries
     llama_bench = None
