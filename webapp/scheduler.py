@@ -874,11 +874,12 @@ class Scheduler:
                     next_run = job.calculate_next_run()
                     job.next_run = next_run.isoformat() if next_run else None
                     # For recurring jobs (not "once"), always reschedule even if this run failed
-                    # This ensures periodic benchmarks continue running
+                    # This ensures periodic benchmarks continue running (mirrors exception path logic)
                     if job.schedule_type != "once":
                         job.status = "scheduled" if next_run else "failed"
-                    elif job.status == "running":
-                        job.status = "scheduled"
+                    else:
+                        # For "once" jobs, keep the final_status (completed or failed)
+                        job.status = final_status
                 elif not job.enabled:
                     job.status = "disabled"
                 
