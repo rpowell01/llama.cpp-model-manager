@@ -20,10 +20,10 @@ import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 import webapp.config as config
-from webapp.config import WSL, WINDOWS, LLAMA_BENCH, LLAMA_BATCHED_BENCH
+from webapp.config import WSL, WINDOWS
 
 log = logging.getLogger("llamaweb.benchmarks")
 
@@ -102,18 +102,36 @@ class BenchmarkRunner:
     and parses structured output metrics.
     """
 
-    def __init__(self, llama_server_dir: str | Path | None = None) -> None:
+    def __init__(
+        self,
+        llama_server_dir: str | Path | None = None,
+        platform: str | None = None,
+        backend: str | None = None,
+        cancel_callback=None,
+    ) -> None:
         """
         Initialize BenchmarkRunner.
 
         Args:
             llama_server_dir: Directory containing llama.cpp binaries.
                 If None, uses LLAMA_SERVER_DIR env var or config.BASE_DIR.
+            platform: "windows" or "linux" to override binary selection
+            backend: "vulkan", "sycl", "openvino", "cuda", "rocm", "directml" to override binary selection
+            cancel_callback: Optional callback function to signal cancellation.
         """
         self._llama_server_dir = self._resolve_server_dir(llama_server_dir)
-        # Use pre-resolved binaries from config (handles WSL/Windows path conversion)
-        self._bench_binary = LLAMA_BENCH
-        self._batched_bench_binary = LLAMA_BATCHED_BENCH
+        self._platform = platform
+        self._backend = backend
+        
+        # Resolve binaries based on platform/backend
+        binaries = config.get_benchmark_binaries(platform, backend)
+        self._bench_binary = binaries["llama_bench"]
+        self._batched_bench_binary = binaries["llama_batched_bench"]
+        self._cli_binary = binaries["llama_cli"]
+        
+        # Store cancel callback for process termination
+        self._cancel_callback = cancel_callback
+        self._cancelled = False
         
         # Log what we found
         if self._bench_binary:
@@ -281,41 +299,6 @@ class BenchmarkRunner:
 
         return cmd
 
-    def __init__(
-        self,
-        llama_server_dir: str | Path | None = None,
-        cancel_callback=None,
-    ) -> None:
-        """
-        Initialize BenchmarkRunner.
-
-        Args:
-            llama_server_dir: Directory containing llama.cpp binaries.
-                If None, uses LLAMA_SERVER_DIR env var or config.BASE_DIR.
-            cancel_callback: Optional callback function to signal cancellation.
-                Called with (binary_name, rep) when cancellation is requested.
-        """
-        self._llama_server_dir = self._resolve_server_dir(llama_server_dir)
-        # Use pre-resolved binaries from config (handles WSL/Windows path conversion)
-        self._bench_binary = LLAMA_BENCH
-        self._batched_bench_binary = LLAMA_BATCHED_BENCH
-        
-        # Store cancel callback for process termination
-        self._cancel_callback = cancel_callback
-        
-        # Cancellation flag set by cancel_callback
-        self._cancelled = False
-        
-        # Log what we found
-        if self._bench_binary:
-            log.info(f"Found llama-bench: {self._bench_binary}")
-        else:
-            log.warning("llama-bench not found")
-        if self._batched_bench_binary:
-            log.info(f"Found llama-batched-bench: {self._batched_bench_binary}")
-        else:
-            log.warning("llama-batched-bench not found")
-
     def cancel(self) -> None:
         """
         Signal cancellation of any running benchmark process.
@@ -414,10 +397,9 @@ class BenchmarkRunner:
             try:
                 # Use binary's directory as working directory for Windows binaries on WSL
                 # Running from WSL temp directory breaks SYCL/Level Zero initialization
-                if WSL and LLAMA_BENCH and str(LLAMA_BENCH).endswith('.exe'):
-                    cwd = LLAMA_BENCH.parent
-                elif WSL and LLAMA_BATCHED_BENCH and str(LLAMA_BATCHED_BENCH).endswith('.exe'):
-                    cwd = LLAMA_BATCHED_BENCH.parent
+                binary_for_cwd = self._batched_bench_binary if is_batched else self._bench_binary
+                if WSL and binary_for_cwd and str(binary_for_cwd).endswith('.exe'):
+                    cwd = binary_for_cwd.parent
                 else:
                     cwd = None
                 
@@ -922,6 +904,8 @@ def run_llama_bench(
     config_dict: dict[str, Any] | None = None,
     repetitions: int | None = None,
     llama_server_dir: str | Path | None = None,
+    platform: str | None = None,
+    backend: str | None = None,
 ) -> dict[str, Any]:
     """
     Convenience function to run llama-bench.
@@ -931,11 +915,13 @@ def run_llama_bench(
         config_dict: Configuration dictionary
         repetitions: Number of repetitions (overrides config_dict if provided)
         llama_server_dir: Directory containing llama.cpp binaries
+        platform: "windows" or "linux" to override binary selection
+        backend: "vulkan", "sycl", "openvino", "cuda", "rocm", "directml" to override binary selection
 
     Returns:
         Dictionary with benchmark metrics
     """
-    runner = BenchmarkRunner(llama_server_dir)
+    runner = BenchmarkRunner(llama_server_dir, platform=platform, backend=backend)
     return runner.run_llama_bench(model_path, config_dict, repetitions)
 
 
@@ -944,6 +930,8 @@ def run_llama_batched_bench(
     config_dict: dict[str, Any] | None = None,
     repetitions: int | None = None,
     llama_server_dir: str | Path | None = None,
+    platform: str | None = None,
+    backend: str | None = None,
 ) -> dict[str, Any]:
     """
     Convenience function to run llama-batched-bench.
@@ -953,25 +941,33 @@ def run_llama_batched_bench(
         config_dict: Configuration dictionary
         repetitions: Number of repetitions (overrides config_dict if provided)
         llama_server_dir: Directory containing llama.cpp binaries
+        platform: "windows" or "linux" to override binary selection
+        backend: "vulkan", "sycl", "openvino", "cuda", "rocm", "directml" to override binary selection
 
     Returns:
         Dictionary with batched benchmark metrics
     """
-    runner = BenchmarkRunner(llama_server_dir)
+    runner = BenchmarkRunner(llama_server_dir, platform=platform, backend=backend)
     return runner.run_llama_batched_bench(model_path, config_dict, repetitions)
 
 
-def find_bench_binaries(llama_server_dir: str | Path | None = None) -> dict[str, Path | None]:
+def find_bench_binaries(
+    llama_server_dir: str | Path | None = None,
+    platform: str | None = None,
+    backend: str | None = None,
+) -> dict[str, Path | None]:
     """
     Convenience function to find benchmark binaries.
 
     Args:
         llama_server_dir: Directory containing llama.cpp binaries
+        platform: "windows" or "linux" to override binary selection
+        backend: "vulkan", "sycl", "openvino", "cuda", "rocm", "directml" to override binary selection
 
     Returns:
         Dictionary with 'llama_bench' and 'llama_batched_bench' paths
     """
-    runner = BenchmarkRunner(llama_server_dir)
+    runner = BenchmarkRunner(llama_server_dir, platform=platform, backend=backend)
     return runner.find_bench_binaries()
 
 

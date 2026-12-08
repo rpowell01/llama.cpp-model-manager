@@ -1776,6 +1776,34 @@ html += genParamsHtml;
           </label>
         </div>
       </div>
+      <!-- Platform/Backend Selection for Benchmarking -->
+      <div class="panel-item full-width" style="margin-top: 0.5rem; padding: 0.75rem; background: var(--surface2); border-radius: 6px; border: 1px solid var(--surface3);">
+        <div style="display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; font-size: 0.85rem;">
+          <label style="display: flex; align-items: center; gap: 0.35rem; cursor: pointer; font-weight: 600; color: var(--text);">
+            <span>Platform:</span>
+            <select id="bench-platform-${modelSafeId}" style="width: 130px; padding: 0.35rem; border-radius: 4px; border: 1px solid var(--surface2); background: var(--surface); color: var(--text);">
+              <option value="auto">Auto (use model config)</option>
+              <option value="windows">Windows</option>
+              <option value="linux">Linux</option>
+            </select>
+          </label>
+          <label style="display: flex; align-items: center; gap: 0.35rem; cursor: pointer; font-weight: 600; color: var(--text);">
+            <span>Backend:</span>
+            <select id="bench-backend-${modelSafeId}" style="width: 130px; padding: 0.35rem; border-radius: 4px; border: 1px solid var(--surface2); background: var(--surface); color: var(--text);">
+              <option value="auto">Auto (use model config)</option>
+              <option value="vulkan">Vulkan</option>
+              <option value="sycl">SYCL</option>
+              <option value="openvino">OpenVINO</option>
+              <option value="cuda">CUDA</option>
+              <option value="rocm">ROCm</option>
+              <option value="directml">DirectML</option>
+            </select>
+          </label>
+          <span style="color: var(--text2); font-size: 0.75rem; margin-left: auto;">
+            Overrides model's Basic Configuration for this benchmark run
+          </span>
+        </div>
+      </div>
       <!-- Scheduling Configuration -->
       <div class="panel-item full-width" id="schedule-config-${modelSafeId}" style="margin-top: 0.5rem; display: none; padding: 1rem; background: var(--surface2); border-radius: 8px; border: 1px solid var(--surface3);">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
@@ -1944,6 +1972,16 @@ content.querySelectorAll('.panel-section h3').forEach(h3 => {
     useGenParamsCheckbox.addEventListener('change', toggleGenParams);
     // Initial state
     toggleGenParams();
+  }
+
+  // Initialize benchmark platform/backend dropdowns with model's configured values
+  const benchPlatformSelect = content.querySelector(`#bench-platform-${modelSafeId}`);
+  const benchBackendSelect = content.querySelector(`#bench-backend-${modelSafeId}`);
+  if (benchPlatformSelect && data.llama_cpp_platform) {
+    benchPlatformSelect.value = data.llama_cpp_platform;
+  }
+  if (benchBackendSelect && data.llama_cpp_backend) {
+    benchBackendSelect.value = data.llama_cpp_backend;
   }
 
   // Show overthinking settings only when the feature is enabled.
@@ -2934,6 +2972,16 @@ content.querySelectorAll('.panel-section h3').forEach(h3 => {
       current_config: currentConfig,
     };
 
+    // Get platform and backend selection for benchmarking
+    const benchPlatformSelect = document.getElementById(`bench-platform-${modelSafeId}`);
+    const benchBackendSelect = document.getElementById(`bench-backend-${modelSafeId}`);
+    if (benchPlatformSelect && benchPlatformSelect.value !== "auto") {
+      requestBody.platform = benchPlatformSelect.value;
+    }
+    if (benchBackendSelect && benchBackendSelect.value !== "auto") {
+      requestBody.backend = benchBackendSelect.value;
+    }
+
     scheduleSaveBtn.disabled = true;
     scheduleSaveBtn.textContent = "Saving...";
 
@@ -3339,6 +3387,16 @@ Scheduled Benchmark Details:
         }
         requestBody.target = targetSelect.value || "balanced";
         
+        // Get platform and backend selection for benchmarking
+        const benchPlatformSelect = document.getElementById(`bench-platform-${modelSafeId}`);
+        const benchBackendSelect = document.getElementById(`bench-backend-${modelSafeId}`);
+        if (benchPlatformSelect && benchPlatformSelect.value !== "auto") {
+          requestBody.platform = benchPlatformSelect.value;
+        }
+        if (benchBackendSelect && benchBackendSelect.value !== "auto") {
+          requestBody.backend = benchBackendSelect.value;
+        }
+        
         // Check if "Run benchmark using currently defined property values" is checked
         if (benchCurrentConfigCheckbox && benchCurrentConfigCheckbox.checked) {
           // Read current form values from the panel
@@ -3703,6 +3761,16 @@ Scheduled Benchmark Details:
         max_duration_sec: parseInt(maxDurationInput.value, 10) || 0,
         target: targetSelect.value || "throughput",
       };
+
+      // Get platform and backend selection for benchmarking
+      const benchPlatformSelect = document.getElementById(`bench-platform-${modelSafeId}`);
+      const benchBackendSelect = document.getElementById(`bench-backend-${modelSafeId}`);
+      if (benchPlatformSelect && benchPlatformSelect.value !== "auto") {
+        requestBody.platform = benchPlatformSelect.value;
+      }
+      if (benchBackendSelect && benchBackendSelect.value !== "auto") {
+        requestBody.backend = benchBackendSelect.value;
+      }
 
       const fetchPromise = fetch("/api/benchmark-deep-sweep", {
         method: "POST",

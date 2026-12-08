@@ -814,6 +814,8 @@ def api_benchmark_optimize():
             "model": "string",                    # Required: model name from registry
             "max_duration_sec": int,              # Optional: max benchmark time (default: BENCHMARK_MAX_DURATION)
             "target": "throughput"|"latency"|"balanced"  # Optional: optimization target (default: "balanced")
+            "platform": "windows"|"linux"|"auto", # Optional: platform override (default: "auto" - use model config)
+            "backend": "vulkan"|"sycl"|"openvino"|"cuda"|"rocm"|"directml"|"auto", # Optional: backend override (default: "auto" - use model config)
         }
     
     Response:
@@ -865,6 +867,26 @@ def api_benchmark_optimize():
     if type(max_duration_sec) is not int or max_duration_sec < 0 or max_duration_sec > 3600:
         return jsonify({"error": "max_duration_sec must be an integer between 0 and 3600 (0 = no timeout)"}), 400
     
+    # Validate platform - coerce to string and lower
+    platform_raw = data.get("platform", "auto")
+    try:
+        platform = str(platform_raw).lower()
+    except Exception:
+        return jsonify({"error": "Platform must be a string"}), 400
+    
+    if platform not in ("windows", "linux", "auto"):
+        return jsonify({"error": f"Invalid platform '{platform}'. Must be 'windows', 'linux', or 'auto'"}), 400
+    
+    # Validate backend - coerce to string and lower
+    backend_raw = data.get("backend", "auto")
+    try:
+        backend = str(backend_raw).lower()
+    except Exception:
+        return jsonify({"error": "Backend must be a string"}), 400
+    
+    if backend not in ("vulkan", "sycl", "openvino", "cuda", "rocm", "directml", "auto"):
+        return jsonify({"error": f"Invalid backend '{backend}'. Must be 'vulkan', 'sycl', 'openvino', 'cuda', 'rocm', 'directml', or 'auto'"}), 400
+    
     # Check if we're testing a specific current config
     test_current_config = data.get("test_current_config", False)
     current_config = data.get("current_config", {}) if test_current_config else {}
@@ -908,7 +930,9 @@ def api_benchmark_optimize():
             result = optimizer.run_single_benchmark(
                 str(model_path),
                 current_config,
-                max_duration_sec=max_duration_sec
+                max_duration_sec=max_duration_sec,
+                platform=platform if platform != "auto" else None,
+                backend=backend if backend != "auto" else None,
             )
             
             # Also load cached optimization results for comparison
@@ -967,7 +991,9 @@ def api_benchmark_optimize():
             result = optimizer.optimize(
                 str(model_path),
                 max_duration_sec=max_duration_sec,
-                optimization_target=target
+                optimization_target=target,
+                platform=platform if platform != "auto" else None,
+                backend=backend if backend != "auto" else None,
             )
         
         duration_sec = time_module.time() - start_time
@@ -1032,7 +1058,9 @@ def api_benchmark_deep_sweep():
             "threads": [int, ...],          // optional: specific thread counts to test
             "cache_types": [string, ...],   // optional: specific cache types to test
             "quick_sweep": bool,            // optional: reduced parameter grid for faster feedback
-            "pause_between_groups": bool    // optional: pause between ctx_size groups
+            "pause_between_groups": bool,   // optional: pause between ctx_size groups
+            "platform": "windows"|"linux"|"auto", // optional: platform override (default: "auto")
+            "backend": "vulkan"|"sycl"|"openvino"|"cuda"|"rocm"|"directml"|"auto" // optional: backend override (default: "auto")
         }
     
     Response:
@@ -1084,6 +1112,26 @@ def api_benchmark_deep_sweep():
     max_duration_sec = data.get("max_duration_sec", 0)
     if type(max_duration_sec) is not int or max_duration_sec < 0 or max_duration_sec > 7200:
         return jsonify({"error": "max_duration_sec must be an integer between 0 and 7200 (0 = no timeout)"}), 400
+    
+    # Validate platform - coerce to string and lower
+    platform_raw = data.get("platform", "auto")
+    try:
+        platform = str(platform_raw).lower()
+    except Exception:
+        return jsonify({"error": "Platform must be a string"}), 400
+    
+    if platform not in ("windows", "linux", "auto"):
+        return jsonify({"error": f"Invalid platform '{platform}'. Must be 'windows', 'linux', or 'auto'"}), 400
+    
+    # Validate backend - coerce to string and lower
+    backend_raw = data.get("backend", "auto")
+    try:
+        backend = str(backend_raw).lower()
+    except Exception:
+        return jsonify({"error": "Backend must be a string"}), 400
+    
+    if backend not in ("vulkan", "sycl", "openvino", "cuda", "rocm", "directml", "auto"):
+        return jsonify({"error": f"Invalid backend '{backend}'. Must be 'vulkan', 'sycl', 'openvino', 'cuda', 'rocm', 'directml', or 'auto'"}), 400
     
     # Optional parameter grid selections
     ctx_sizes = data.get("ctx_sizes")
@@ -1154,6 +1202,8 @@ def api_benchmark_deep_sweep():
             selected_cache_types=cache_types,
             quick_sweep=quick_sweep,
             pause_between_groups=pause_between_groups,
+            platform=platform if platform != "auto" else None,
+            backend=backend if backend != "auto" else None,
         )
         
         duration_sec = time_module.time() - start_time

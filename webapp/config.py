@@ -1093,6 +1093,97 @@ def get_platform_backend_dir(platform: str, backend: str) -> str:
     return config.get(key, "")
 
 
+def _find_bench_binary_in_dir(bench_dir: Path, name: str) -> Path | None:
+    """Find benchmark binary in directory, preferring .exe on Windows/WSL."""
+    if WINDOWS or WSL:
+        candidate = bench_dir / f"{name}.exe"
+        if candidate.exists():
+            return candidate
+    candidate = bench_dir / name
+    if candidate.exists():
+        return candidate
+    return None
+
+
+def get_benchmark_binaries(platform: str | None = None, backend: str | None = None) -> dict[str, Path | None]:
+    """
+    Get benchmark binaries (llama-bench, llama-batched-bench) for a platform/backend combination.
+    
+    Args:
+        platform: "windows" or "linux" (None = use global preference)
+        backend: "vulkan", "sycl", "openvino", "cuda", "rocm", "directml" (None = use global preference)
+        
+    Returns:
+        Dictionary with 'llama_bench', 'llama_batched_bench', and 'llama_cli' keys
+        mapping to Path objects or None if not found.
+    """
+    # Resolve platform/backend to actual values
+    if platform is None or backend is None:
+        # Use global default
+        config = _load_platform_backend_config()
+        global_default = config.get("global_default", "")
+        if global_default:
+            parts = global_default.split("-")
+            if len(parts) == 2:
+                platform = platform or parts[0]
+                backend = backend or parts[1]
+    
+    # If still not resolved, fall back to global preference
+    if platform is None:
+        platform = "linux" if get_effective_binary_preference() else "windows"
+    if backend is None:
+        # Default backend based on platform
+        if platform == "windows":
+            backend = "cuda"  # Default to CUDA on Windows
+        else:
+            backend = "vulkan"  # Default to Vulkan on Linux
+    
+    # Get the directory for this platform/backend combination
+    bench_dir_str = get_platform_backend_dir(platform, backend)
+    
+    # If no specific directory configured, fall back to standard search paths
+    search_dirs = []
+    
+    if bench_dir_str:
+        bench_dir = Path(bench_dir_str)
+        # Convert Windows paths to WSL paths when running in WSL
+        bench_dir = _convert_windows_path_to_wsl(bench_dir)
+        search_dirs.append(bench_dir)
+    
+    # Add standard search paths
+    llama_server_dir_env = os.getenv("LLAMA_SERVER_DIR")
+    if llama_server_dir_env:
+        search_dirs.append(_convert_windows_path_to_wsl(Path(llama_server_dir_env)))
+    
+    if WSL and get_effective_binary_preference():
+        if LLAMA_SERVER_DIR_LINUX:
+            search_dirs.append(Path(LLAMA_SERVER_DIR_LINUX))
+        search_dirs.append(DEFAULT_LINUX_BIN_DIR)
+    
+    search_dirs.append(BASE_DIR)
+    
+    # Search for binaries
+    llama_bench = None
+    llama_batched_bench = None
+    llama_cli = None
+    
+    for search_dir in search_dirs:
+        if llama_bench is None:
+            llama_bench = _find_bench_binary_in_dir(search_dir, "llama-bench")
+        if llama_batched_bench is None:
+            llama_batched_bench = _find_bench_binary_in_dir(search_dir, "llama-batched-bench")
+        if llama_cli is None:
+            llama_cli = _find_bench_binary_in_dir(search_dir, "llama-cli")
+        if llama_bench and llama_batched_bench and llama_cli:
+            break
+    
+    return {
+        "llama_bench": llama_bench,
+        "llama_batched_bench": llama_batched_bench,
+        "llama_cli": llama_cli,
+    }
+
+
 # ──────────────────────────────────────────────────────────────────────────────
 # Scheduled benchmark configuration
 # ──────────────────────────────────────────────────────────────────────────────

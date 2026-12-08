@@ -20,7 +20,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from webapp.benchmarks import BenchmarkRunner, BenchmarkConfig, BenchmarkError
 from webapp.routes.system import compute_optimal_settings, get_hardware_info
-from webapp.config import LLAMA_CLI, WSL, BENCHMARK_HISTORY_MAX_RUNS, BENCHMARK_HISTORY_TTL_DAYS
+from webapp.config import LLAMA_CLI, WSL, BENCHMARK_HISTORY_MAX_RUNS, BENCHMARK_HISTORY_TTL_DAYS, get_benchmark_binaries
 
 log = logging.getLogger("llamaweb.optimizer")
 
@@ -103,18 +103,27 @@ class BenchmarkOptimizer:
     - Falls back to heuristic settings on failure
     """
 
-    def __init__(self, cache_dir: Optional[str | Path] = None) -> None:
+    def __init__(
+        self,
+        cache_dir: Optional[str | Path] = None,
+        platform: Optional[str] = None,
+        backend: Optional[str] = None,
+    ) -> None:
         """
         Initialize BenchmarkOptimizer.
         
         Args:
             cache_dir: Directory to store cache files.
                        If None, uses ~/.cache/llama-web/benchmarks/
+            platform: "windows" or "linux" to override binary selection
+            backend: "vulkan", "sycl", "openvino", "cuda", "rocm", "directml" to override binary selection
         """
         if cache_dir is None:
             cache_dir = Path.home() / ".cache" / "llama-web" / "benchmarks"
          
         self.cache_dir = Path(cache_dir)
+        self._platform = platform
+        self._backend = backend
         # Only create directory if we have permission (for testing)
         try:
             self.cache_dir.mkdir(parents=True, exist_ok=True)
@@ -124,7 +133,7 @@ class BenchmarkOptimizer:
             import tempfile
             self.cache_dir = Path(tempfile.gettempdir()) / "llama-web-benchmarks"
             self.cache_dir.mkdir(parents=True, exist_ok=True)
-        self._benchmark_runner = BenchmarkRunner()
+        self._benchmark_runner = BenchmarkRunner(platform=platform, backend=backend)
           
         # Cancellation support for running benchmarks
         self._cancel_callback: Optional[Callable[[], None]] = None
@@ -1039,6 +1048,8 @@ class BenchmarkOptimizer:
         hardware_info: Optional[Dict[str, Any]] = None,
         model_info: Optional[Dict[str, Any]] = None,
         cache_key: Optional[str] = None,
+        platform: Optional[str] = None,
+        backend: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Run benchmark sweep across multiple configurations.
@@ -1051,6 +1062,8 @@ class BenchmarkOptimizer:
             hardware_info: Hardware info for cache saving on cancellation
             model_info: Model info for cache saving on cancellation
             cache_key: Cache key for saving partial results on cancellation
+            platform: "windows" or "linux" to override binary selection
+            backend: "vulkan", "sycl", "openvino", "cuda", "rocm", "directml" to override binary selection
             
         Returns:
             Dictionary with 'results' (List[Dict]), 'cancelled' (bool), 
@@ -1148,7 +1161,9 @@ class BenchmarkOptimizer:
                 )
 
                 # Run llama-bench (single sequence) for sweep with cancellation support
-                runner = BenchmarkRunner(cancel_callback=cancel_callback)
+                effective_platform = platform if platform is not None else self._platform
+                effective_backend = backend if backend is not None else self._backend
+                runner = BenchmarkRunner(platform=effective_platform, backend=effective_backend, cancel_callback=cancel_callback)
                 self._active_runner = runner
                 try:
                     result = runner.run_llama_bench(model_path, {
@@ -1387,7 +1402,10 @@ class BenchmarkOptimizer:
             self._cancel_requested = True
         
         try:
-            runner = BenchmarkRunner(cancel_callback=cancel_callback)
+            # Use method parameters if provided, otherwise fall back to instance variables
+            effective_platform = platform if platform is not None else self._platform
+            effective_backend = backend if backend is not None else self._backend
+            runner = BenchmarkRunner(platform=effective_platform, backend=effective_backend, cancel_callback=cancel_callback)
             self._active_runner = runner
             try:
                 bench_result = runner.run_llama_batched_bench(model_path, {
@@ -1499,6 +1517,8 @@ class BenchmarkOptimizer:
         selected_cache_types: Optional[List[str]] = None,
         quick_sweep: bool = False,
         pause_between_groups: bool = False,
+        platform: Optional[str] = None,
+        backend: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Run a focused deep sweep using llama-batched-bench native sweep capability.
@@ -1521,6 +1541,8 @@ class BenchmarkOptimizer:
             selected_cache_types: Optional list of cache types to test (default: auto)
             quick_sweep: If True, use reduced parameter grid for faster feedback
             pause_between_groups: If True, pause between ctx_size groups for user confirmation
+            platform: "windows" or "linux" to override binary selection
+            backend: "vulkan", "sycl", "openvino", "cuda", "rocm", "directml" to override binary selection
             
         Returns:
             Dictionary with all sweep results and best configuration
@@ -1978,7 +2000,10 @@ class BenchmarkOptimizer:
                             f"est_vram={est_total_gb:.1f}GB, combos={len(run_npp)*len(run_ntg)*len(run_npl)}")
                     
                     # Create runner with cancellation support
-                    runner = BenchmarkRunner(cancel_callback=cancel_callback)
+                    # Use method parameters if provided, otherwise fall back to instance variables
+                    effective_platform = platform if platform is not None else self._platform
+                    effective_backend = backend if backend is not None else self._backend
+                    runner = BenchmarkRunner(platform=effective_platform, backend=effective_backend, cancel_callback=cancel_callback)
                     self._active_runner = runner
                     try:
                         result = runner.run_llama_batched_bench(model_path, {
@@ -2930,7 +2955,9 @@ class BenchmarkOptimizer:
         model_path: str, 
         max_duration_sec: int = 100,
         optimization_target: str = 'balanced',
-        progress_callback: Optional[Callable[[int, int, Dict[str, Any], Optional[Dict[str, Any]]], None]] = None
+        progress_callback: Optional[Callable[[int, int, Dict[str, Any], Optional[Dict[str, Any]]], None]] = None,
+        platform: Optional[str] = None,
+        backend: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Main optimization function that orchestrates the entire process.
@@ -2940,6 +2967,8 @@ class BenchmarkOptimizer:
             max_duration_sec: Maximum time to spend on benchmarking
             optimization_target: Target metric for optimization
             progress_callback: Optional callback(current_idx, total_configs, current_config, current_result)
+            platform: "windows" or "linux" to override binary selection
+            backend: "vulkan", "sycl", "openvino", "cuda", "rocm", "directml" to override binary selection
             
         Returns:
             Dictionary containing optimal settings and benchmark results
@@ -3102,6 +3131,8 @@ class BenchmarkOptimizer:
                         hardware_info=hardware_info,
                         model_info=model_info,
                         cache_key=cache_key,
+                        platform=platform,
+                        backend=backend,
                     )
                 except Exception as e:
                     log.warning(f"Benchmark sweep failed with exception: {e}. Using cached results only.")
@@ -3296,7 +3327,9 @@ class BenchmarkOptimizer:
         model_path: str,
         current_config: Dict[str, Any],
         max_duration_sec: int = 100,
-        progress_callback: Optional[Callable[[int, int, Dict[str, Any], Optional[Dict[str, Any]]], None]] = None
+        progress_callback: Optional[Callable[[int, int, Dict[str, Any], Optional[Dict[str, Any]]], None]] = None,
+        platform: Optional[str] = None,
+        backend: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Run a single benchmark with the provided configuration.
@@ -3306,6 +3339,8 @@ class BenchmarkOptimizer:
             current_config: Current configuration to benchmark
             max_duration_sec: Maximum time for the benchmark
             progress_callback: Optional callback(current_idx, total_configs, current_config, current_result)
+            platform: "windows" or "linux" to override binary selection
+            backend: "vulkan", "sycl", "openvino", "cuda", "rocm", "directml" to override binary selection
             
         Returns:
             Dictionary containing benchmark result and optimal settings (same as current config)
@@ -3455,7 +3490,10 @@ class BenchmarkOptimizer:
                     parallel=filtered_config.get("parallel", 1),
                 )
                 
-                runner = BenchmarkRunner(cancel_callback=cancel_callback)
+                # Use method parameters if provided, otherwise fall back to instance variables
+                effective_platform = platform if platform is not None else self._platform
+                effective_backend = backend if backend is not None else self._backend
+                runner = BenchmarkRunner(platform=effective_platform, backend=effective_backend, cancel_callback=cancel_callback)
                 self._active_runner = runner
                 try:
                     result = runner.run_llama_bench(model_path, {
@@ -3648,6 +3686,8 @@ class BenchmarkOptimizer:
             model_path: Path to model file
             config: Benchmark configuration
             is_batched: Whether this is llama-batched-bench
+            platform: "windows" or "linux" to override binary selection
+            backend: "vulkan", "sycl", "openvino", "cuda", "rocm", "directml" to override binary selection
             
         Returns:
             BenchmarkResult with metrics or error
@@ -3657,7 +3697,9 @@ class BenchmarkOptimizer:
             self._cancel_requested = True
         
         self._cancel_requested = False
-        self._runner = BenchmarkRunner(cancel_callback=cancel_callback)
+        effective_platform = platform if platform is not None else self._platform
+        effective_backend = backend if backend is not None else self._backend
+        self._runner = BenchmarkRunner(platform=effective_platform, backend=effective_backend, cancel_callback=cancel_callback)
         
         try:
             result = self._runner._run_benchmark(
