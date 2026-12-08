@@ -1278,7 +1278,8 @@ class BenchmarkOptimizer:
                 try:
                     log.info(f"Phase 2: Starting llama-batched-bench for top configs")
                     batched_results = self._run_batched_bench_phase(
-                        model_path, results, max_duration_sec, optimization_target
+                        model_path, results, max_duration_sec, optimization_target,
+                        platform=platform, backend=backend
                     )
                     log.info(f"Phase 2: Completed llama-batched-bench, got {len(batched_results)} results")
                     # Merge batched results into main results
@@ -1346,7 +1347,9 @@ class BenchmarkOptimizer:
         model_path: str,
         llama_bench_results: List[Dict[str, Any]],
         max_duration_sec: int,
-        optimization_target: str
+        optimization_target: str,
+        platform: Optional[str] = None,
+        backend: Optional[str] = None
     ) -> List[Dict[str, Any]]:
         """
         Run llama-batched-bench for top configurations from llama-bench phase.
@@ -1357,6 +1360,8 @@ class BenchmarkOptimizer:
             llama_bench_results: Results from llama-bench phase
             max_duration_sec: Remaining time budget
             optimization_target: Target metric for optimization
+            platform: "windows" or "linux" to override binary selection
+            backend: "vulkan", "sycl", "openvino", "cuda", "rocm", "directml" to override binary selection
             
         Returns:
             List of batched bench result dictionaries
@@ -2892,15 +2897,16 @@ class BenchmarkOptimizer:
                         model_path, 
                         [r for r in all_benchmark_results if r.get("success", False) and "batched_bench" not in r],
                         max_duration_sec, 
-                        optimization_target
+                        optimization_target,
+                        platform=platform, backend=backend
                     )
                     for i, r in enumerate(all_benchmark_results):
                         if r.get("success", False) and "batched_bench" not in r and i < len(phase2_results):
                             r["batched_bench"] = phase2_results[i]
                 except Exception as e:
                     log.warning(f"Phase 2 (catch-up) failed: {e}")
-            
-            # Select optimal configuration from ALL results (cached + new)
+                
+                # Select optimal configuration from ALL results (cached + new)
             optimal_config = self.select_optimal_config(
                 all_benchmark_results, optimization_target
             )
@@ -3262,7 +3268,8 @@ class BenchmarkOptimizer:
                         model_path, 
                         [r for r in all_benchmark_results if r.get("success", False) and "batched_bench" not in r],
                         max_duration_sec, 
-                        optimization_target
+                        optimization_target,
+                        platform=platform, backend=backend
                     )
                     # Merge phase 2 results into all_benchmark_results
                     for i, r in enumerate(all_benchmark_results):
