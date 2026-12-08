@@ -3260,6 +3260,8 @@ Scheduled Benchmark Details:
 - Last Run: ${schedule.last_run ? new Date(schedule.last_run).toLocaleString() : "Never"}
 - Created: ${schedule.created_at ? new Date(schedule.created_at).toLocaleString() : "N/A"}
 - Updated: ${schedule.updated_at ? new Date(schedule.updated_at).toLocaleString() : "N/A"}
+- Last Run Total Duration: ${schedule.last_result?.total_duration_sec ? schedule.last_result.total_duration_sec.toFixed(1) + "s" : "N/A"}
+- Last Run Benchmark Duration: ${schedule.last_result?.duration_sec ? schedule.last_result.duration_sec.toFixed(1) + "s" : "N/A"}
       `.trim();
 
       alert(details);

@@ -1042,6 +1042,9 @@ class Scheduler:
                 
                 log.info(f"Starting scheduled benchmark for '{model_name}' (schedule: {schedule_id}, attempt: {attempt + 1})")
                 
+                # Record start time for total duration calculation
+                benchmark_start_time = time.time()
+                
                 # Create optimizer
                 optimizer = BenchmarkOptimizer(config.BENCHMARK_CACHE_DIR)
                 
@@ -1061,6 +1064,9 @@ class Scheduler:
                     backend=backend,
                 )
                 
+                # Calculate total duration from start to finish
+                total_duration_sec = time.time() - benchmark_start_time
+                
                 # Extract key results
                 optimal_settings = result.get("optimal_settings", {})
                 benchmark_results = result.get("benchmark_results", [])
@@ -1073,6 +1079,7 @@ class Scheduler:
                     "optimal_settings": optimal_settings,
                     "optimization_target": optimization_target,
                     "duration_sec": result.get("duration_sec", 0),
+                    "total_duration_sec": total_duration_sec,
                     "cached": result.get("cached", False),
                     "fallback_reason": result.get("fallback_reason"),
                     "attempt": attempt + 1,
