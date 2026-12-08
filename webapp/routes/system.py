@@ -22,7 +22,17 @@ except ImportError:
     GPUInfo = None
 
 import webapp.config as config
-from webapp.config import LOG_FILE, FLASK_PORT, load_scheduled_benchmarks, save_scheduled_benchmarks, validate_schedule_time, SCHEDULED_BENCHMARK_ENABLED
+from webapp.config import (
+    LOG_FILE, FLASK_PORT, load_scheduled_benchmarks, save_scheduled_benchmarks, 
+    validate_schedule_time, SCHEDULED_BENCHMARK_ENABLED,
+    SCHEDULED_BENCHMARK_NOTIFICATIONS_ENABLED,
+    SCHEDULED_BENCHMARK_WEBHOOK_URL,
+    SCHEDULED_BENCHMARK_NOTIFY_ON_START,
+    SCHEDULED_BENCHMARK_NOTIFY_ON_COMPLETE,
+    SCHEDULED_BENCHMARK_NOTIFY_ON_FAILURE,
+    SCHEDULED_BENCHMARK_HISTORY_RETENTION_DAYS,
+    SCHEDULED_BENCHMARK_MAX_HISTORY_PER_SCHEDULE,
+)
 from webapp.routes.lifecycle import _stop_all_models, _kill_all_llama_processes, get_model_registry
 from webapp.state import register_sse_client, unregister_sse_client, get_recent_logs, add_log_entry
 from webapp.models import get_models as get_models_local
@@ -2883,3 +2893,265 @@ def _update_schedule_after_run(schedule_id: str, updates: dict):
         schedule["status"] = "disabled"
     
     save_scheduled_benchmarks(schedules)
+
+
+@system_bp.route("/api/benchmark-schedules/<schedule_id>/export", methods=["POST"])
+def api_benchmark_schedule_export(schedule_id):
+    """
+    Export scheduled benchmark execution history as CSV.
+    
+    Response: CSV file download
+    """
+    from flask import request, Response
+    
+    schedules = load_scheduled_benchmarks()
+    
+    schedule = schedules.get(schedule_id)
+    if not schedule:
+        return jsonify({"error": f"Schedule '{schedule_id}' not found"}), 404
+    
+    history = schedule.get("history", [])
+    if not history:
+        return jsonify({"error": "No execution history available for this schedule"}), 404
+    
+    try:
+        import io
+        output = io.StringIO()
+        
+        # Headers
+        headers = [
+            "Schedule ID", "Model", "Run Index", "Timestamp", "Date/Time",
+            "Status", "Configs Tested", "Configs Successful", "Duration (sec)",
+            "Attempt", "Optimization Target", "Best GPU Layers", "Best Threads",
+            "Best Batch Size", "Error"
+        ]
+        output.write(",".join(headers) + "\n")
+        
+        for run_idx, run in enumerate(history):
+            timestamp = run.get("timestamp", 0)
+            dt = datetime.fromtimestamp(timestamp).strftime("%Y-%m-%d %H:%M:%S")
+            
+            result = run.get("result", {})
+            status = run.get("status", "unknown")
+            configs_tested = result.get("configs_tested", 0)
+            configs_successful = result.get("configs_successful", 0)
+            duration = result.get("duration_sec", 0)
+            attempt = run.get("attempt", 1)
+            optimization_target = result.get("optimization_target", "balanced")
+            error = result.get("error", "")
+            
+            # Extract optimal settings
+            optimal = result.get("optimal_settings", {})
+            gpu_layers = optimal.get("n_gpu_layers", optimal.get("gpu_layers", "N/A"))
+            threads = optimal.get("threads", "N/A")
+            batch_size = optimal.get("batch_size", "N/A")
+            
+            row = [
+                schedule_id,
+                schedule.get("model", ""),
+                str(run_idx),
+                str(timestamp),
+                dt,
+                status,
+                str(configs_tested),
+                str(configs_successful),
+                str(duration),
+                str(attempt),
+                optimization_target,
+                str(gpu_layers),
+                str(threads),
+                str(batch_size),
+                f'"{error}"' if error else "",
+            ]
+            
+            # Escape values
+            row = [f'"{v}"' if "," in str(v) or '"' in str(v) else str(v) for v in row]
+            output.write(",".join(row) + "\n")
+        
+        csv_content = output.getvalue()
+        output.close()
+        
+        filename = f"{schedule.get('model', 'schedule')}_history_{schedule_id[:8]}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv"
+        filename = filename.replace("/", "_").replace("\\", "_")
+        
+        return Response(
+            csv_content,
+            mimetype="text/csv",
+            headers={"Content-Disposition": f"attachment; filename={filename}"}
+        )
+        
+    except Exception as e:
+        log.exception(f"Failed to export scheduled benchmark history for '{schedule_id}'")
+        return jsonify({"error": f"Export failed: {str(e)}"}), 500
+
+
+@system_bp.route("/api/benchmark-schedules/<schedule_id>/compare", methods=["POST"])
+def api_benchmark_schedule_compare(schedule_id):
+    """
+    Compare scheduled benchmark results with manual benchmark results for the same model.
+    
+    Request body:
+        {
+            "optimization_target": "balanced"|"throughput"|"latency" (optional, default: "balanced")
+        }
+    
+    Response:
+        {
+            "scheduled_runs": [...],      // Latest scheduled runs
+            "manual_runs": [...],         // Latest manual runs from benchmark history
+            "comparison": {...}           // Comparison metrics
+        }
+    """
+    from flask import request
+    
+    schedules = load_scheduled_benchmarks()
+    
+    schedule = schedules.get(schedule_id)
+    if not schedule:
+        return jsonify({"error": f"Schedule '{schedule_id}' not found"}), 404
+    
+    model_name = schedule.get("model")
+    if not model_name:
+        return jsonify({"error": "Schedule has no associated model"}), 400
+    
+    data = request.get_json(force=True) or {}
+    target_raw = data.get("optimization_target", "balanced")
+    try:
+        optimization_target = str(target_raw).lower()
+    except Exception:
+        return jsonify({"error": "Optimization target must be a string"}), 400
+    
+    if optimization_target not in ("throughput", "latency", "balanced"):
+        return jsonify({"error": f"Invalid optimization_target '{optimization_target}'. Must be 'throughput', 'latency', or 'balanced'"}), 400
+    
+    try:
+        from webapp.optimizer import BenchmarkOptimizer
+        import webapp.config as config
+        from webapp.config import resolve_model_path
+        
+        models = get_models()
+        model_info = models.get(model_name)
+        if not model_info:
+            return jsonify({"error": f"Model '{model_name}' not found"}), 404
+        
+        model_path_str = model_info.get("model_path", "")
+        if not model_path_str:
+            return jsonify({"error": f"Model '{model_name}' has no associated file path"}), 400
+        
+        model_path = resolve_model_path(model_path_str)
+        if not model_path.exists():
+            return jsonify({"error": f"Model file not found: {model_path}"}), 404
+        
+        # Get scheduled runs history
+        scheduled_history = schedule.get("history", [])
+        scheduled_runs = []
+        for run in scheduled_history[-10:]:  # Last 10 scheduled runs
+            result = run.get("result", {})
+            scheduled_runs.append({
+                "timestamp": run.get("timestamp"),
+                "date": datetime.fromtimestamp(run.get("timestamp", 0)).strftime("%Y-%m-%d %H:%M:%S") if run.get("timestamp") else "N/A",
+                "status": run.get("status"),
+                "configs_tested": result.get("configs_tested", 0),
+                "configs_successful": result.get("configs_successful", 0),
+                "duration_sec": result.get("duration_sec", 0),
+                "attempt": run.get("attempt", 1),
+                "optimal_settings": result.get("optimal_settings", {}),
+                "error": result.get("error"),
+            })
+        
+        # Get manual benchmark history
+        hardware_info = get_hardware_info()
+        optimizer = BenchmarkOptimizer(config.BENCHMARK_CACHE_DIR)
+        manual_history_data = optimizer.get_benchmark_history(str(model_path), hardware_info, optimization_target)
+        
+        manual_runs = []
+        if manual_history_data and "history" in manual_history_data:
+            for run in manual_history_data["history"][-10:]:  # Last 10 manual runs
+                results = run.get("benchmark_results", [])
+                successful = [r for r in results if r.get("success", False)]
+                optimal = run.get("optimal_settings", {})
+                manual_runs.append({
+                    "timestamp": run.get("timestamp"),
+                    "date": datetime.fromtimestamp(run.get("timestamp", 0)).strftime("%Y-%m-%d %H:%M:%S") if run.get("timestamp") else "N/A",
+                    "status": "completed" if successful else "failed",
+                    "configs_tested": len(results),
+                    "configs_successful": len(successful),
+                    "duration_sec": 0,  # Not tracked in manual history the same way
+                    "optimal_settings": optimal,
+                    "error": run.get("fallback_reason"),
+                })
+        
+        # Compare latest runs
+        comparison = {}
+        if scheduled_runs and manual_runs:
+            latest_scheduled = scheduled_runs[-1]
+            latest_manual = manual_runs[-1]
+            
+            sched_optimal = latest_scheduled.get("optimal_settings", {})
+            manual_optimal = latest_manual.get("optimal_settings", {})
+            
+            # Compare key settings
+            settings_to_compare = ["n_gpu_layers", "gpu_layers", "threads", "batch_size", "ctx_size"]
+            settings_comparison = {}
+            for setting in settings_to_compare:
+                sched_val = sched_optimal.get(setting)
+                manual_val = manual_optimal.get(setting)
+                if sched_val is not None or manual_val is not None:
+                    settings_comparison[setting] = {
+                        "scheduled": sched_val,
+                        "manual": manual_val,
+                        "match": sched_val == manual_val if sched_val is not None and manual_val is not None else None
+                    }
+            
+            comparison = {
+                "latest_scheduled": latest_scheduled.get("date"),
+                "latest_manual": latest_manual.get("date"),
+                "scheduled_configs_tested": latest_scheduled.get("configs_tested"),
+                "manual_configs_tested": latest_manual.get("configs_tested"),
+                "settings_comparison": settings_comparison,
+                "recommendation": "Settings match" if all(v.get("match") for v in settings_comparison.values() if v.get("match") is not None) else "Settings differ - review recommended"
+            }
+        
+        return jsonify({
+            "schedule_id": schedule_id,
+            "model": model_name,
+            "optimization_target": optimization_target,
+            "scheduled_runs": scheduled_runs,
+            "manual_runs": manual_runs,
+            "comparison": comparison,
+        })
+        
+    except Exception as e:
+        log.exception(f"Failed to compare scheduled vs manual benchmarks for '{model_name}'")
+        return jsonify({"error": f"Comparison failed: {str(e)}"}), 500
+
+
+@system_bp.route("/api/benchmark-schedules/<schedule_id>/notifications", methods=["GET"])
+def api_benchmark_schedule_notifications(schedule_id):
+    """
+    Get notification configuration for scheduled benchmarks.
+    
+    Response:
+        {
+            "enabled": boolean,
+            "webhook_configured": boolean,
+            "notify_on_start": boolean,
+            "notify_on_complete": boolean,
+            "notify_on_failure": boolean,
+            "history_retention_days": int,
+            "max_history_per_schedule": int
+        }
+    """
+    try:
+        return jsonify({
+            "enabled": SCHEDULED_BENCHMARK_NOTIFICATIONS_ENABLED,
+            "webhook_configured": bool(SCHEDULED_BENCHMARK_WEBHOOK_URL),
+            "notify_on_start": SCHEDULED_BENCHMARK_NOTIFY_ON_START,
+            "notify_on_complete": SCHEDULED_BENCHMARK_NOTIFY_ON_COMPLETE,
+            "notify_on_failure": SCHEDULED_BENCHMARK_NOTIFY_ON_FAILURE,
+            "history_retention_days": SCHEDULED_BENCHMARK_HISTORY_RETENTION_DAYS,
+            "max_history_per_schedule": SCHEDULED_BENCHMARK_MAX_HISTORY_PER_SCHEDULE,
+        })
+    except Exception as e:
+        log.exception("Failed to get notification config")
+        return jsonify({"error": str(e)}), 500

@@ -2730,10 +2730,9 @@ content.querySelectorAll('.panel-section h3').forEach(h3 => {
     scheduledListDiv.innerHTML = '<div style="text-align: center; color: var(--text2); padding: 1rem;">Loading...</div>';
 
     try {
-      const resp = await fetch("/api/benchmark-scheduled", {
-        method: "POST",
+      const resp = await fetch(`/api/benchmark-schedules?model=${encodeURIComponent(modelName)}`, {
+        method: "GET",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ model: modelName }),
       });
 
       const result = await resp.json();
@@ -2742,7 +2741,7 @@ content.querySelectorAll('.panel-section h3').forEach(h3 => {
         throw new Error(result.error || "Failed to load scheduled benchmarks");
       }
 
-      renderScheduledBenchmarks(result.scheduled || [], modelName, modelSafeId);
+      renderScheduledBenchmarks(result.schedules || [], modelName, modelSafeId);
     } catch (err) {
       console.error("Failed to load scheduled benchmarks:", err);
       scheduledListDiv.innerHTML = `<div style="text-align: center; color: var(--red); padding: 1rem;">Error: ${err.message}</div>`;
@@ -2785,6 +2784,9 @@ content.querySelectorAll('.panel-section h3').forEach(h3 => {
       const status = s.status || "pending";
       const recurrenceLabel = s.recurrence ? s.recurrence.charAt(0).toUpperCase() + s.recurrence.slice(1) : "One-time";
       const createdAt = s.created_at ? new Date(s.created_at).toLocaleString() : "N/A";
+      const hasHistory = s.history && s.history.length > 0;
+      const lastRun = s.last_run ? new Date(s.last_run).toLocaleString() : "Never";
+      const runCount = s.run_count || 0;
 
       return `
         <div class="scheduled-benchmark-item" data-schedule-id="${s.id}" style="
@@ -2804,11 +2806,17 @@ content.querySelectorAll('.panel-section h3').forEach(h3 => {
             Target: ${s.target || "balanced"} | Max Duration: ${s.max_duration_sec || 0}s | Timezone: ${s.timezone || "local"}
             ${s.run_when_idle ? " | Run when idle" : ""}
           </div>
+          <div style="font-size: 0.7rem; color: var(--text3); padding-left: 2rem;">
+            Runs: ${runCount} | Last: ${lastRun} ${hasHistory ? "| History: " + s.history.length + " entries" : ""}
+          </div>
           <div style="display: flex; gap: 0.5rem; justify-content: flex-end; padding-left: 2rem;">
             ${status === "pending" ? `
               <button type="button" class="btn-danger cancel-scheduled-btn" data-schedule-id="${s.id}" style="padding: 0.25rem 0.5rem; font-size: 0.75rem;">🗑️ Cancel</button>
             ` : ""}
             <button type="button" class="btn-secondary view-scheduled-btn" data-schedule-id="${s.id}" style="padding: 0.25rem 0.5rem; font-size: 0.75rem;">👁 View Details</button>
+            ${hasHistory ? `
+              <button type="button" class="btn-primary view-results-btn" data-schedule-id="${s.id}" style="padding: 0.25rem 0.5rem; font-size: 0.75rem;">📊 View Results</button>
+            ` : ""}
           </div>
         </div>
       `;
@@ -2824,6 +2832,12 @@ content.querySelectorAll('.panel-section h3').forEach(h3 => {
     scheduledListDiv.querySelectorAll(".view-scheduled-btn").forEach(btn => {
       btn.addEventListener("click", () => {
         viewScheduledBenchmarkDetails(modelName, modelSafeId, btn.dataset.scheduleId);
+      });
+    });
+
+    scheduledListDiv.querySelectorAll(".view-results-btn").forEach(btn => {
+      btn.addEventListener("click", () => {
+        viewScheduledBenchmarkResults(modelName, modelSafeId, btn.dataset.scheduleId);
       });
     });
   }
@@ -2988,43 +3002,107 @@ content.querySelectorAll('.panel-section h3').forEach(h3 => {
    */
   async function viewScheduledBenchmarkDetails(modelName, modelSafeId, scheduleId) {
     try {
-      const resp = await fetch("/api/benchmark-scheduled", {
-        method: "POST",
+      const resp = await fetch(`/api/benchmark-schedules/${scheduleId}`, {
+        method: "GET",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ model: modelName }),
       });
 
-      const result = await resp.json();
+      const schedule = await resp.json();
 
       if (!resp.ok) {
-        throw new Error(result.error || "Failed to load scheduled benchmarks");
-      }
-
-      const schedule = (result.scheduled || []).find(s => s.id === scheduleId);
-      if (!schedule) {
-        alert("Schedule not found.");
-        return;
+        throw new Error(schedule.error || "Failed to load scheduled benchmark");
       }
 
       const details = `
 Scheduled Benchmark Details:
-- ID: ${schedule.id}
+- ID: ${schedule.schedule_id}
 - Status: ${schedule.status}
-- Recurrence: ${schedule.recurrence || "once"}
+- Recurrence: ${schedule.schedule_type || "once"}
 - Next Run: ${schedule.next_run ? new Date(schedule.next_run).toLocaleString() : "N/A"}
 - Timezone: ${schedule.timezone || "local"}
 - Run When Idle: ${schedule.run_when_idle ? "Yes" : "No"}
 - Enabled: ${schedule.enabled !== false ? "Yes" : "No"}
 - Max Duration: ${schedule.max_duration_sec || 0} seconds
-- Target: ${schedule.target || "balanced"}
-- Test Current Config: ${schedule.test_current_config ? "Yes" : "No"}
+- Target: ${schedule.optimization_target || "balanced"}
+- Run Count: ${schedule.run_count || 0}
+- Last Run: ${schedule.last_run ? new Date(schedule.last_run).toLocaleString() : "Never"}
 - Created: ${schedule.created_at ? new Date(schedule.created_at).toLocaleString() : "N/A"}
+- Updated: ${schedule.updated_at ? new Date(schedule.updated_at).toLocaleString() : "N/A"}
       `.trim();
 
       alert(details);
     } catch (err) {
       console.error("Failed to view scheduled benchmark details:", err);
       alert(`Failed to load details: ${err.message}`);
+    }
+  }
+
+  /**
+   * View scheduled benchmark results/history
+   * @param {string} modelName - Model name
+   * @param {string} modelSafeId - Safe ID for DOM elements
+   * @param {string} scheduleId - Schedule ID to view
+   */
+  async function viewScheduledBenchmarkResults(modelName, modelSafeId, scheduleId) {
+    try {
+      const resp = await fetch(`/api/benchmark-schedules/${scheduleId}`, {
+        method: "GET",
+        headers: { "Content-Type": "application/json" },
+      });
+
+      const schedule = await resp.json();
+
+      if (!resp.ok) {
+        throw new Error(schedule.error || "Failed to load scheduled benchmark");
+      }
+
+      const history = schedule.history || [];
+      if (history.length === 0) {
+        alert("No execution history available for this schedule.");
+        return;
+      }
+
+      let details = `Scheduled Benchmark Results (${schedule.model}):\nSchedule ID: ${schedule.schedule_id}\nTotal Runs: ${history.length}\n\n`;
+
+      // Show last 5 runs
+      const recentRuns = history.slice(-5).reverse();
+      recentRuns.forEach((run, idx) => {
+        const date = new Date(run.timestamp * 1000).toLocaleString();
+        const status = run.status || "unknown";
+        const result = run.result || {};
+        const configsTested = result.configs_tested || 0;
+        const configsSuccessful = result.configs_successful || 0;
+        const duration = result.duration_sec || 0;
+        const attempt = run.attempt || 1;
+        
+        details += `--- Run ${history.length - idx} (${date}) ---\n`;
+        details += `Status: ${status}\n`;
+        details += `Configs Tested: ${configsTested} (${configsSuccessful} successful)\n`;
+        details += `Duration: ${duration.toFixed(1)}s\n`;
+        details += `Attempt: ${attempt}\n`;
+        
+        if (result.optimal_settings) {
+          const opt = result.optimal_settings;
+          const gpuLayers = opt.n_gpu_layers || opt.gpu_layers || "N/A";
+          const threads = opt.threads || "N/A";
+          const batchSize = opt.batch_size || "N/A";
+          details += `Best Config: GPU Layers: ${gpuLayers}, Threads: ${threads}, Batch: ${batchSize}\n`;
+        }
+        
+        if (result.error) {
+          details += `Error: ${result.error}\n`;
+        }
+        details += "\n";
+      });
+
+      if (history.length > 5) {
+        details += `... and ${history.length - 5} more runs`;
+      }
+
+      alert(details);
+    } catch (err) {
+      console.error("Failed to view scheduled benchmark results:", err);
+      alert(`Failed to load results: ${err.message}`);
     }
   }
 

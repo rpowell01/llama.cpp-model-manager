@@ -54,6 +54,13 @@ from webapp.config import (
     METRICS_EXPORT_MODELS,
     METRICS_EXPORT_RETENTION_DAYS,
     SCHEDULED_BENCHMARK_ENABLED,
+    SCHEDULED_BENCHMARK_NOTIFICATIONS_ENABLED,
+    SCHEDULED_BENCHMARK_WEBHOOK_URL,
+    SCHEDULED_BENCHMARK_NOTIFY_ON_START,
+    SCHEDULED_BENCHMARK_NOTIFY_ON_COMPLETE,
+    SCHEDULED_BENCHMARK_NOTIFY_ON_FAILURE,
+    SCHEDULED_BENCHMARK_HISTORY_RETENTION_DAYS,
+    SCHEDULED_BENCHMARK_MAX_HISTORY_PER_SCHEDULE,
     load_scheduled_benchmarks,
     save_scheduled_benchmarks,
 )
@@ -508,6 +515,9 @@ class Scheduler:
                 try:
                     self._export_cycle()
                     self._maybe_cleanup()
+                    # Clean up scheduled benchmark history
+                    if SCHEDULED_BENCHMARK_ENABLED:
+                        self._cleanup_scheduled_benchmark_history()
                     # Check and execute scheduled benchmarks
                     if SCHEDULED_BENCHMARK_ENABLED:
                         self._check_scheduled_benchmarks()
@@ -542,6 +552,212 @@ class Scheduler:
                 log.error("Error during scheduled metrics cleanup: %s", e, exc_info=True)
             finally:
                 self._last_cleanup = now
+    
+    def _send_webhook_notification(self, payload: dict) -> bool:
+        """
+        Send a webhook notification.
+        
+        Supports Discord and Slack webhook formats (auto-detected by URL).
+        Falls back to generic JSON POST for other webhooks.
+        
+        Args:
+            payload: The notification payload to send
+            
+        Returns:
+            True if successful, False otherwise
+        """
+        if not SCHEDULED_BENCHMARK_NOTIFICATIONS_ENABLED:
+            return False
+        
+        webhook_url = SCHEDULED_BENCHMARK_WEBHOOK_URL
+        if not webhook_url:
+            return False
+        
+        try:
+            import requests
+            
+            # Detect webhook type by URL
+            is_discord = "discord.com/api/webhooks" in webhook_url or "discordapp.com/api/webhooks" in webhook_url
+            is_slack = "hooks.slack.com/services" in webhook_url
+            
+            if is_discord:
+                # Discord webhook format
+                discord_payload = {
+                    "content": payload.get("content", ""),
+                    "embeds": payload.get("embeds", []),
+                    "username": payload.get("username", "llama.cpp Model Manager"),
+                    "avatar_url": payload.get("avatar_url", ""),
+                }
+                # Remove empty fields
+                discord_payload = {k: v for k, v in discord_payload.items() if v}
+                response = requests.post(webhook_url, json=discord_payload, timeout=10)
+            elif is_slack:
+                # Slack webhook format
+                slack_payload = {
+                    "text": payload.get("content", ""),
+                    "blocks": payload.get("blocks", []),
+                    "username": payload.get("username", "llama.cpp Model Manager"),
+                    "icon_url": payload.get("avatar_url", ""),
+                }
+                # Remove empty fields
+                slack_payload = {k: v for k, v in slack_payload.items() if v}
+                response = requests.post(webhook_url, json=slack_payload, timeout=10)
+            else:
+                # Generic JSON webhook
+                response = requests.post(webhook_url, json=payload, timeout=10)
+            
+            response.raise_for_status()
+            log.debug("Webhook notification sent successfully")
+            return True
+            
+        except Exception as e:
+            log.warning("Failed to send webhook notification: %s", e)
+            return False
+    
+    def _send_benchmark_start_notification(self, schedule_id: str, model_name: str, schedule: dict) -> None:
+        """Send notification when a scheduled benchmark starts."""
+        if not SCHEDULED_BENCHMARK_NOTIFY_ON_START:
+            return
+        
+        schedule_type = schedule.get("schedule_type", "once")
+        run_at = schedule.get("run_at", "")
+        optimization_target = schedule.get("optimization_target", "balanced")
+        max_duration = schedule.get("max_duration_sec", 3600)
+        
+        content = f"🚀 **Scheduled Benchmark Started**\n**Model:** {model_name}\n**Schedule:** {schedule_id[:8]}... ({schedule_type} at {run_at})\n**Target:** {optimization_target}\n**Max Duration:** {max_duration}s"
+        
+        embed = {
+            "title": "Scheduled Benchmark Started",
+            "color": 0x3498db,  # Blue
+            "fields": [
+                {"name": "Model", "value": model_name, "inline": True},
+                {"name": "Schedule ID", "value": schedule_id, "inline": True},
+                {"name": "Type", "value": schedule_type, "inline": True},
+                {"name": "Run At", "value": run_at, "inline": True},
+                {"name": "Optimization Target", "value": optimization_target, "inline": True},
+                {"name": "Max Duration", "value": f"{max_duration}s", "inline": True},
+            ],
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+        }
+        
+        self._send_webhook_notification({
+            "content": content,
+            "embeds": [embed],
+        })
+    
+    def _send_benchmark_complete_notification(self, schedule_id: str, model_name: str, schedule: dict, result: dict) -> None:
+        """Send notification when a scheduled benchmark completes successfully."""
+        if not SCHEDULED_BENCHMARK_NOTIFY_ON_COMPLETE:
+            return
+        
+        successful_configs = result.get("configs_successful", 0)
+        total_configs = result.get("configs_tested", 0)
+        optimal_settings = result.get("optimal_settings", {})
+        duration = result.get("duration_sec", 0)
+        cached = result.get("cached", False)
+        attempt = result.get("attempt", 1)
+        
+        # Extract key settings for summary
+        gpu_layers = optimal_settings.get("n_gpu_layers", optimal_settings.get("gpu_layers", "N/A"))
+        threads = optimal_settings.get("threads", "N/A")
+        batch_size = optimal_settings.get("batch_size", "N/A")
+        
+        content = f"✅ **Scheduled Benchmark Completed**\n**Model:** {model_name}\n**Schedule:** {schedule_id[:8]}...\n**Configs Tested:** {total_configs} ({successful_configs} successful)\n**Duration:** {duration:.1f}s\n**Cached:** {'Yes' if cached else 'No'}\n**Attempt:** {attempt}"
+        
+        if successful_configs > 0:
+            content += f"\n**Best Config:** GPU Layers: {gpu_layers}, Threads: {threads}, Batch: {batch_size}"
+        
+        embed = {
+            "title": "Scheduled Benchmark Completed",
+            "color": 0x2ecc71,  # Green
+            "fields": [
+                {"name": "Model", "value": model_name, "inline": True},
+                {"name": "Schedule ID", "value": schedule_id, "inline": True},
+                {"name": "Configs Tested", "value": str(total_configs), "inline": True},
+                {"name": "Successful", "value": str(successful_configs), "inline": True},
+                {"name": "Duration", "value": f"{duration:.1f}s", "inline": True},
+                {"name": "Attempt", "value": str(attempt), "inline": True},
+            ],
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+        }
+        
+        if successful_configs > 0:
+            embed["fields"].extend([
+                {"name": "GPU Layers", "value": str(gpu_layers), "inline": True},
+                {"name": "Threads", "value": str(threads), "inline": True},
+                {"name": "Batch Size", "value": str(batch_size), "inline": True},
+            ])
+        
+        self._send_webhook_notification({
+            "content": content,
+            "embeds": [embed],
+        })
+    
+    def _send_benchmark_failure_notification(self, schedule_id: str, model_name: str, schedule: dict, error: str, attempt: int, max_retries: int, will_retry: bool) -> None:
+        """Send notification when a scheduled benchmark fails."""
+        if not SCHEDULED_BENCHMARK_NOTIFY_ON_FAILURE:
+            return
+        
+        content = f"❌ **Scheduled Benchmark Failed**\n**Model:** {model_name}\n**Schedule:** {schedule_id[:8]}...\n**Error:** {error}\n**Attempt:** {attempt}/{max_retries + 1}"
+        
+        if will_retry:
+            content += f"\n**Status:** Will retry (attempt {attempt + 1})"
+        else:
+            content += f"\n**Status:** All retries exhausted"
+        
+        embed = {
+            "title": "Scheduled Benchmark Failed",
+            "color": 0xe74c3c,  # Red
+            "fields": [
+                {"name": "Model", "value": model_name, "inline": True},
+                {"name": "Schedule ID", "value": schedule_id, "inline": True},
+                {"name": "Error", "value": error[:1000], "inline": False},
+                {"name": "Attempt", "value": f"{attempt}/{max_retries + 1}", "inline": True},
+                {"name": "Will Retry", "value": "Yes" if will_retry else "No", "inline": True},
+            ],
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+        }
+        
+        self._send_webhook_notification({
+            "content": content,
+            "embeds": [embed],
+        })
+    
+    def _cleanup_scheduled_benchmark_history(self) -> None:
+        """Clean up old scheduled benchmark execution history based on retention config."""
+        if SCHEDULED_BENCHMARK_HISTORY_RETENTION_DAYS <= 0:
+            return
+        
+        try:
+            with self.app.app_context():
+                schedules = load_scheduled_benchmarks()
+                now = datetime.now(timezone.utc)
+                cutoff = now.timestamp() - (SCHEDULED_BENCHMARK_HISTORY_RETENTION_DAYS * 86400)
+                cleaned = 0
+                
+                for schedule_id, schedule in schedules.items():
+                    # Clean up old history entries
+                    history = schedule.get("history", [])
+                    if history:
+                        original_len = len(history)
+                        # Keep entries newer than cutoff, up to max history per schedule
+                        filtered = [
+                            h for h in history
+                            if h.get("timestamp", 0) > cutoff
+                        ][-SCHEDULED_BENCHMARK_MAX_HISTORY_PER_SCHEDULE:]
+                        if len(filtered) < original_len:
+                            schedule["history"] = filtered
+                            cleaned += original_len - len(filtered)
+                    
+                    # Also enforce max history limit on last_result if it exists
+                    # (last_result is the most recent run, keep it but trim history)
+                
+                if cleaned > 0:
+                    save_scheduled_benchmarks(schedules)
+                    log.info("Cleaned up %d old scheduled benchmark history entries", cleaned)
+                    
+        except Exception as e:
+            log.error("Error cleaning up scheduled benchmark history: %s", e, exc_info=True)
     
     def _export_cycle(self) -> None:
         """One cycle: check running models and export metrics for each.
@@ -720,6 +936,9 @@ class Scheduler:
                     
                     log.info(f"Scheduled benchmark {schedule_id} for model '{job.model}' is due, executing")
                     
+                    # Send start notification
+                    self._send_benchmark_start_notification(schedule_id, job.model, job.to_dict())
+                    
                     # Execute benchmark asynchronously with retry logic
                     thread = threading.Thread(
                         target=self._execute_scheduled_benchmark_with_retry,
@@ -862,12 +1081,37 @@ class Scheduler:
                 
                 log.info(f"Scheduled benchmark for '{model_name}' completed (schedule: {schedule_id}, status: {final_status}, attempt: {attempt + 1})")
                 
+                # Send completion/failure notification
+                if final_status == "completed":
+                    self._send_benchmark_complete_notification(schedule_id, model_name, job.to_dict(), last_result)
+                else:
+                    self._send_benchmark_failure_notification(
+                        schedule_id, model_name, job.to_dict(),
+                        last_result.get("error", "Unknown error"),
+                        attempt + 1, max_retries, False
+                    )
+                
                 # Update schedule with results
                 job.status = final_status
                 job.last_run = datetime.now(timezone.utc).isoformat()
                 job.last_result = last_result
                 job.run_count = job.run_count + 1
                 job.retry_count = 0  # Reset retry count on success
+                
+                # Add to execution history
+                history_entry = {
+                    "timestamp": datetime.now(timezone.utc).timestamp(),
+                    "status": final_status,
+                    "result": last_result,
+                    "attempt": attempt + 1,
+                }
+                if "history" not in schedules_data[schedule_id]:
+                    schedules_data[schedule_id]["history"] = []
+                schedules_data[schedule_id]["history"].append(history_entry)
+                # Trim history to max limit
+                max_history = SCHEDULED_BENCHMARK_MAX_HISTORY_PER_SCHEDULE
+                if len(schedules_data[schedule_id]["history"]) > max_history:
+                    schedules_data[schedule_id]["history"] = schedules_data[schedule_id]["history"][-max_history:]
                 
                 # Recalculate next run for enabled schedules
                 if job.enabled:
@@ -895,9 +1139,16 @@ class Scheduler:
                 
                 if attempt == max_retries:
                     # All retries exhausted
+                    error_msg = str(e)
                     job.last_run = datetime.now(timezone.utc).isoformat()
-                    job.last_result = {"error": str(e), "attempts": attempt + 1}
+                    job.last_result = {"error": error_msg, "attempts": attempt + 1}
                     job.updated_at = datetime.now(timezone.utc).isoformat()
+                    
+                    # Send failure notification (no more retries)
+                    self._send_benchmark_failure_notification(
+                        schedule_id, job.model, job.to_dict(),
+                        error_msg, attempt + 1, max_retries, False
+                    )
                     
                     # For enabled recurring jobs, reschedule for next run (don't stay "failed")
                     if job.enabled and job.schedule_type != "once":
@@ -908,8 +1159,29 @@ class Scheduler:
                     else:
                         job.status = "failed"
                     
+                    # Add to execution history
+                    history_entry = {
+                        "timestamp": datetime.now(timezone.utc).timestamp(),
+                        "status": "failed",
+                        "result": job.last_result,
+                        "attempt": attempt + 1,
+                    }
+                    if "history" not in schedules_data[schedule_id]:
+                        schedules_data[schedule_id]["history"] = []
+                    schedules_data[schedule_id]["history"].append(history_entry)
+                    # Trim history to max limit
+                    max_history = SCHEDULED_BENCHMARK_MAX_HISTORY_PER_SCHEDULE
+                    if len(schedules_data[schedule_id]["history"]) > max_history:
+                        schedules_data[schedule_id]["history"] = schedules_data[schedule_id]["history"][-max_history:]
+                    
                     schedules_data[schedule_id] = job.to_dict()
                     save_scheduled_benchmarks(schedules_data)
+                else:
+                    # Send failure notification (will retry)
+                    self._send_benchmark_failure_notification(
+                        schedule_id, job.model, job.to_dict(),
+                        str(e), attempt + 1, max_retries, True
+                    )
                 # Otherwise, loop continues for retry
     
     def _update_schedule_after_run(self, schedule_id: str, updates: dict) -> None:

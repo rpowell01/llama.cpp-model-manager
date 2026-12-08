@@ -1116,6 +1116,57 @@ if SCHEDULED_BENCHMARK_MAX_DURATION < 10:
 elif SCHEDULED_BENCHMARK_MAX_DURATION > 7200:
     SCHEDULED_BENCHMARK_MAX_DURATION = 7200
 
+# ──────────────────────────────────────────────────────────────────────────────
+# Scheduled benchmark notification configuration
+# ──────────────────────────────────────────────────────────────────────────────
+
+# SCHEDULED_BENCHMARK_NOTIFICATIONS_ENABLED: Enable/disable notifications for scheduled benchmarks
+# Default: false
+SCHEDULED_BENCHMARK_NOTIFICATIONS_ENABLED_STR = os.getenv("SCHEDULED_BENCHMARK_NOTIFICATIONS_ENABLED", "false").strip().lower()
+SCHEDULED_BENCHMARK_NOTIFICATIONS_ENABLED = SCHEDULED_BENCHMARK_NOTIFICATIONS_ENABLED_STR in ("true", "1", "yes", "on")
+
+# SCHEDULED_BENCHMARK_WEBHOOK_URL: Webhook URL for notifications (Discord, Slack, generic)
+# Supports Discord and Slack webhook formats automatically detected
+# Default: empty (disabled)
+SCHEDULED_BENCHMARK_WEBHOOK_URL = os.getenv("SCHEDULED_BENCHMARK_WEBHOOK_URL", "").strip()
+
+# SCHEDULED_BENCHMARK_NOTIFY_ON_START: Send notification when benchmark starts
+# Default: true
+SCHEDULED_BENCHMARK_NOTIFY_ON_START_STR = os.getenv("SCHEDULED_BENCHMARK_NOTIFY_ON_START", "true").strip().lower()
+SCHEDULED_BENCHMARK_NOTIFY_ON_START = SCHEDULED_BENCHMARK_NOTIFY_ON_START_STR in ("true", "1", "yes", "on")
+
+# SCHEDULED_BENCHMARK_NOTIFY_ON_COMPLETE: Send notification when benchmark completes successfully
+# Default: true
+SCHEDULED_BENCHMARK_NOTIFY_ON_COMPLETE_STR = os.getenv("SCHEDULED_BENCHMARK_NOTIFY_ON_COMPLETE", "true").strip().lower()
+SCHEDULED_BENCHMARK_NOTIFY_ON_COMPLETE = SCHEDULED_BENCHMARK_NOTIFY_ON_COMPLETE_STR in ("true", "1", "yes", "on")
+
+# SCHEDULED_BENCHMARK_NOTIFY_ON_FAILURE: Send notification when benchmark fails
+# Default: true
+SCHEDULED_BENCHMARK_NOTIFY_ON_FAILURE_STR = os.getenv("SCHEDULED_BENCHMARK_NOTIFY_ON_FAILURE", "true").strip().lower()
+SCHEDULED_BENCHMARK_NOTIFY_ON_FAILURE = SCHEDULED_BENCHMARK_NOTIFY_ON_FAILURE_STR in ("true", "1", "yes", "on")
+
+# SCHEDULED_BENCHMARK_HISTORY_RETENTION_DAYS: Retention period for scheduled benchmark execution history
+# Valid range: 1-365 days. Default: 30 days. Set to 0 to disable cleanup.
+try:
+    SCHEDULED_BENCHMARK_HISTORY_RETENTION_DAYS = int(os.getenv("SCHEDULED_BENCHMARK_HISTORY_RETENTION_DAYS", "30"))
+except ValueError:
+    SCHEDULED_BENCHMARK_HISTORY_RETENTION_DAYS = 30
+if SCHEDULED_BENCHMARK_HISTORY_RETENTION_DAYS < 0:
+    SCHEDULED_BENCHMARK_HISTORY_RETENTION_DAYS = 0
+elif SCHEDULED_BENCHMARK_HISTORY_RETENTION_DAYS > 365:
+    SCHEDULED_BENCHMARK_HISTORY_RETENTION_DAYS = 365
+
+# SCHEDULED_BENCHMARK_MAX_HISTORY_PER_SCHEDULE: Maximum number of execution history entries per schedule
+# Valid range: 1-1000. Default: 50
+try:
+    SCHEDULED_BENCHMARK_MAX_HISTORY_PER_SCHEDULE = int(os.getenv("SCHEDULED_BENCHMARK_MAX_HISTORY_PER_SCHEDULE", "50"))
+except ValueError:
+    SCHEDULED_BENCHMARK_MAX_HISTORY_PER_SCHEDULE = 50
+if SCHEDULED_BENCHMARK_MAX_HISTORY_PER_SCHEDULE < 1:
+    SCHEDULED_BENCHMARK_MAX_HISTORY_PER_SCHEDULE = 1
+elif SCHEDULED_BENCHMARK_MAX_HISTORY_PER_SCHEDULE > 1000:
+    SCHEDULED_BENCHMARK_MAX_HISTORY_PER_SCHEDULE = 1000
+
 
 # ──────────────────────────────────────────────────────────────────────────────
 # Scheduled benchmark helper functions
