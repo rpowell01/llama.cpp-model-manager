@@ -3991,11 +3991,36 @@ Scheduled Benchmark Details:
         // Use benchmarking section dropdowns
         const benchPlatformSelect = document.getElementById(`bench-platform-${modelSafeId}`);
         const benchBackendSelect = document.getElementById(`bench-backend-${modelSafeId}`);
+        
+        // If dropdowns are "auto", fall back to model's basic config, then global default
         if (benchPlatformSelect && benchPlatformSelect.value !== "auto") {
           platformValue = benchPlatformSelect.value;
+        } else {
+          // Fall back to model's basic config
+          const basicPlatformSelect = content.querySelector('select[data-field="llama_cpp_platform"]');
+          if (basicPlatformSelect && basicPlatformSelect.value !== "auto") {
+            platformValue = basicPlatformSelect.value;
+          }
         }
+        
         if (benchBackendSelect && benchBackendSelect.value !== "auto") {
           backendValue = benchBackendSelect.value;
+        } else {
+          // Fall back to model's basic config
+          const basicBackendSelect = content.querySelector('select[data-field="llama_cpp_backend"]');
+          if (basicBackendSelect && basicBackendSelect.value !== "auto") {
+            backendValue = basicBackendSelect.value;
+          }
+        }
+        
+        // If still not determined, fall back to global default
+        if (!platformValue || !backendValue) {
+          const config = await fetch("/api/platform-backend-config").then(r => r.json()).catch(() => ({}));
+          if (config.global_default) {
+            const [globalPlatform, globalBackend] = config.global_default.split("-");
+            platformValue = platformValue || globalPlatform;
+            backendValue = backendValue || globalBackend;
+          }
         }
       }
 
