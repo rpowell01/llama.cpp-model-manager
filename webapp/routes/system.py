@@ -2276,8 +2276,8 @@ def api_benchmark_schedule_create():
     
     # Validate max_duration_sec
     max_duration_sec = data.get("max_duration_sec", config.SCHEDULED_BENCHMARK_MAX_DURATION)
-    if type(max_duration_sec) is not int or max_duration_sec < 10 or max_duration_sec > 7200:
-        return jsonify({"error": "max_duration_sec must be an integer between 10 and 7200"}), 400
+    if type(max_duration_sec) is not int or max_duration_sec < 0 or max_duration_sec > 7200:
+        return jsonify({"error": "max_duration_sec must be an integer between 0 and 7200 (0 = no timeout)"}), 400
     
     # Validate optimization_target
     target_raw = data.get("optimization_target", "balanced")
@@ -2552,13 +2552,13 @@ def api_benchmark_schedule_update(schedule_id):
         schedule["run_when_idle"] = run_when_idle
         updated_fields.append("run_when_idle")
     
-    # Validate and update max_duration_sec
-    if "max_duration_sec" in data:
-        max_duration_sec = data.get("max_duration_sec")
-        if type(max_duration_sec) is not int or max_duration_sec < 10 or max_duration_sec > 7200:
-            return jsonify({"error": "max_duration_sec must be an integer between 10 and 7200"}), 400
-        schedule["max_duration_sec"] = max_duration_sec
-        updated_fields.append("max_duration_sec")
+        # Validate and update max_duration_sec
+        if "max_duration_sec" in data:
+            max_duration_sec = data.get("max_duration_sec")
+            if type(max_duration_sec) is not int or max_duration_sec < 0 or max_duration_sec > 7200:
+                return jsonify({"error": "max_duration_sec must be an integer between 0 and 7200 (0 = no timeout)"}), 400
+            schedule["max_duration_sec"] = max_duration_sec
+            updated_fields.append("max_duration_sec")
     
     # Validate and update optimization_target
     if "optimization_target" in data:
