@@ -1417,6 +1417,7 @@ class BenchmarkOptimizer:
             self._active_runner = runner
             cpu_moe_type = type(n_cpu_moe).__name__
             log.info(f"Deep sweep: passing n_cpu_moe={n_cpu_moe} to batched bench, type={cpu_moe_type}")
+            try:
                 bench_result = runner.run_llama_batched_bench(model_path, {
                     "n_gpu_layers": base_config.get("n_gpu_layers", 99),
                     "batch_size": base_config.get("batch_size", 4096),
