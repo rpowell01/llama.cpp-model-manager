@@ -563,7 +563,7 @@ class BenchmarkRunner:
                 error=last_error or "All repetitions failed",
                 raw_output="\n".join(raw_outputs),
                 duration_sec=total_duration,
-                command=cmd,
+                command=base_cmd,
             )
 
         # Take median of key metrics across repetitions
@@ -574,7 +574,7 @@ class BenchmarkRunner:
             metrics=aggregated,
             raw_output="\n".join(raw_outputs),
             duration_sec=total_duration,
-            command=cmd,
+            command=base_cmd,
         )
 
     def _aggregate_metrics(self, metrics_list: list[dict[str, Any]]) -> dict[str, Any]:
