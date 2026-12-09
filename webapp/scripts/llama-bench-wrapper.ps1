@@ -2,6 +2,7 @@
 # Supports Intel Arc GPU via SYCL/OpenCL backend
 # Usage: llama-bench-wrapper.ps1 <path-to-bench-binary> [bench-args...]
 # Uses explicit positional parameter for binary path + ValueFromRemainingArguments for benchmark args
+# Debug output goes to stderr to avoid contaminating benchmark JSON output on stdout
 
 param(
     # First positional argument: path to benchmark binary (called by Flask app)
@@ -21,6 +22,12 @@ param(
     [string]$Architecture = "intel64",  # Options: intel64, ia32
     [string]$VisualStudio = ""     # Optional: e.g., "vs2022" or "vs2026"
 )
+
+# Helper function to write debug output to stderr (not stdout)
+function Write-DebugStdErr {
+    param([string]$Message)
+    [Console]::Error.WriteLine($Message)
+}
 
 # Enable/disable Intel oneAPI configuration
 $enableIntelOneAPI = $true
@@ -47,7 +54,7 @@ if ($enableIntelOneAPI) {
         return
     }
 
-    Write-Host "Using Intel oneAPI at: $OneApiRoot" -ForegroundColor Cyan
+    Write-DebugStdErr "Using Intel oneAPI at: $OneApiRoot"
 
     # Locate the initialization script (checks versioned, then root setvars.bat)
     $PossiblePaths = @(
@@ -69,7 +76,7 @@ if ($enableIntelOneAPI) {
     if ($VisualStudio -ne "") { $ArgsList += $VisualStudio }
     $ArgString = $ArgsList -join " "
 
-    Write-Host "Initializing Intel oneAPI $Ver from: $BatScript" -ForegroundColor Cyan
+    Write-DebugStdErr "Initializing Intel oneAPI $Ver from: $BatScript"
 
     # Execute the batch file in cmd.exe and capture the resulting environment variables
     $CmdCommand = "`"$BatScript`" $ArgString > nul && set"
@@ -82,7 +89,7 @@ if ($enableIntelOneAPI) {
     }
 
     if ($env:SETVARS_COMPLETED -eq "1") {
-        Write-Host "Intel oneAPI $Ver environment successfully enabled." -ForegroundColor Green
+        Write-DebugStdErr "Intel oneAPI $Ver environment successfully enabled."
     } else {
         Write-Warning "Initialization finished, but SETVARS_COMPLETED was not detected."
     }
@@ -98,7 +105,7 @@ if ($enableIntelOneAPI) {
     $env:SYCL_DEVICE_FILTER = "opencl:gpu"
     $env:GGML_SYCL_USE_LEVEL_ZERO_API = "0"
     $env:GGML_VK_DISABLE_COOPMAT = "1"
-    Write-Host "Intel oneAPI configuration disabled" -ForegroundColor Yellow
+    Write-DebugStdErr "Intel oneAPI configuration disabled"
 }
 
 # Benchmark binary path (from positional parameter 0)
@@ -107,8 +114,8 @@ $BenchBinaryPath = $ExePath
 # Remaining arguments for benchmark binary (from ValueFromRemainingArguments)
 $benchArgs = $Args
 
-# Debug
-Write-Host "Launching: $BenchBinaryPath $($benchArgs -join ' ')"
+# Debug - write to stderr to avoid contaminating benchmark JSON on stdout
+Write-DebugStdErr "Launching: $BenchBinaryPath $($benchArgs -join ' ')"
 
 # Execute benchmark binary with all remaining arguments
 & $BenchBinaryPath @benchArgs
