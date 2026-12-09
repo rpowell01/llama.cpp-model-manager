@@ -1218,7 +1218,7 @@ def api_benchmark_deep_sweep():
         # Get n_cpu_moe and ctx_size from model config
         n_cpu_moe = model_info.get("n_cpu_moe", 0)
         model_ctx_size = model_info.get("ctx_size", 0)
-        log.info(f"API: model_info n_cpu_moe={n_cpu_moe}, ctx_size={model_ctx_size}")
+        log.info(f"API: model_info n_cpu_moe={n_cpu_moe}, ctx_size={model_ctx_size}, model_info keys={list(model_info.keys())}")
         
         result = optimizer.deep_sweep(
             str(model_path),
@@ -1999,10 +1999,11 @@ def api_benchmark_progress(model_name):
             return jsonify({"error": "Missing model name"}), 400
         
         # Get models to find model path
-        models = get_models()
-        model_info = models.get(model_name)
-        
-        if not model_info:
+    models = get_models()
+    log.info(f"Deep sweep: requested model='{model_name}', available models={list(models.keys())}")
+    model_info = models.get(model_name)
+    
+    if not model_info:
             return jsonify({"error": f"Unknown model '{model_name}'"}), 404
         
         # Get model path
