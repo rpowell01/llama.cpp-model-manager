@@ -1417,23 +1417,25 @@ class BenchmarkOptimizer:
             self._active_runner = runner
             cpu_moe_type = type(n_cpu_moe).__name__
             log.info(f"Deep sweep: passing n_cpu_moe={n_cpu_moe} to batched bench, type={cpu_moe_type}")
+            config_dict = {
+                "n_gpu_layers": base_config.get("n_gpu_layers", 99),
+                "batch_size": base_config.get("batch_size", 4096),
+                "ubatch_size": base_config.get("ubatch_size", 1024),
+                "threads": base_config.get("threads", 16),
+                "threads_batch": base_config.get("threads_batch", 16),
+                "cache_type_k": base_config.get("cache_type_k", "q4_0"),
+                "cache_type_v": base_config.get("cache_type_v", "q4_0"),
+                "flash_attn": base_config.get("flash_attn", "auto"),
+                "ctx_size": base_config.get("ctx_size", 4096),
+                "parallel": parallel_values,  # List for sweep
+                "n_prompt": n_prompt_values,  # List for sweep
+                "n_gen": n_gen_values,        # List for sweep
+                "timeout_sec": 600,
+                "n_cpu_moe": n_cpu_moe,
+            }
+            log.info(f"Deep sweep: config_dict passed to run_llama_batched_bench: n_cpu_moe={config_dict.get('n_cpu_moe')}")
             try:
-                bench_result = runner.run_llama_batched_bench(model_path, {
-                    "n_gpu_layers": base_config.get("n_gpu_layers", 99),
-                    "batch_size": base_config.get("batch_size", 4096),
-                    "ubatch_size": base_config.get("ubatch_size", 1024),
-                    "threads": base_config.get("threads", 16),
-                    "threads_batch": base_config.get("threads_batch", 16),
-                    "cache_type_k": base_config.get("cache_type_k", "q4_0"),
-                    "cache_type_v": base_config.get("cache_type_v", "q4_0"),
-                    "flash_attn": base_config.get("flash_attn", "auto"),
-                    "ctx_size": base_config.get("ctx_size", 4096),
-                    "parallel": parallel_values,  # List for sweep
-                    "n_prompt": n_prompt_values,  # List for sweep
-                    "n_gen": n_gen_values,        # List for sweep
-                    "timeout_sec": 600,
-                    "n_cpu_moe": n_cpu_moe,
-                })
+                bench_result = runner.run_llama_batched_bench(model_path, config_dict)
             finally:
                 self._active_runner = None
             
