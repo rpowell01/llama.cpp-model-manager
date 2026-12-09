@@ -604,9 +604,12 @@ class BenchmarkRunner:
         if repetitions is not None:
             config.repetitions = repetitions
 
-        cpu_moe_type = type(config.n_cpu_moe).__name__
-        log.info(f"Starting llama-batched-bench for model: {model_path}, n_cpu_moe={config.n_cpu_moe}, type={cpu_moe_type}")
-        result = self._run_benchmark(self._batched_bench_binary, config, is_batched=True)
+        try:
+            cpu_moe_type = type(config.n_cpu_moe).__name__
+            log.info(f"Starting llama-batched-bench for model: {model_path}, n_cpu_moe={config.n_cpu_moe}, type={cpu_moe_type}")
+            result = self._run_benchmark(self._batched_bench_binary, config, is_batched=True)
+        except Exception as e:
+            raise BenchmarkError(f"llama-batched-bench failed: {e}") from e
 
         if not result.success:
             raise BenchmarkError(f"llama-batched-bench failed: {result.error}")
