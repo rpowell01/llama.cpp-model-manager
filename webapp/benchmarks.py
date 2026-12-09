@@ -171,11 +171,11 @@ class BenchmarkRunner:
             wrapper_windows = str(wrapper_path).replace("/mnt/c/", "C:/").replace("/", "\\")
             binary_windows = binary_str.replace("/mnt/c/", "C:/").replace("/", "\\")
             
-            # Build command: powershell.exe -ExecutionPolicy Bypass -File "wrapper.ps1" --% "binary.exe" args...
-            # The wrapper now expects binary path as first arg AFTER --%
+            # Build command: powershell.exe -ExecutionPolicy Bypass -Command "& 'wrapper.ps1' --% 'binary.exe' args..."
+            # Using -Command with & allows --% to work properly (stop parsing)
             all_args = [binary_windows] + cmd[1:]
             benchmark_args = ' '.join(f'"{arg}"' if ' ' in arg else arg for arg in all_args)
-            wrapper_cmd = f'powershell.exe -ExecutionPolicy Bypass -File "{wrapper_windows}" --% {benchmark_args}'
+            wrapper_cmd = f'powershell.exe -ExecutionPolicy Bypass -Command "& \'{wrapper_windows}\' --% {benchmark_args}"'
             
             log.info(f"Using PowerShell wrapper for Windows binary: {wrapper_windows}")
             log.info(f"Full command: {wrapper_cmd}")
