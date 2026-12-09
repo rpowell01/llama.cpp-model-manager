@@ -1448,6 +1448,83 @@ def api_benchmark_history_pin():
         return jsonify({"error": f"Pin operation failed: {str(e)}"}), 500
 
 
+@system_bp.route("/api/benchmark-history/delete", methods=["POST"])
+def api_benchmark_history_delete():
+    """
+    Delete a benchmark run from history.
+
+    Request body:
+        {
+            "model": "string",
+            "optimization_target": "balanced"|"throughput"|"latency",
+            "run_index": int
+        }
+    """
+    from flask import request
+
+    data = request.get_json(force=True) or {}
+
+    model_name_raw = data.get("model")
+    if model_name_raw is None:
+        return jsonify({"error": "Missing model name"}), 400
+    try:
+        model_name = str(model_name_raw).strip()
+    except Exception:
+        return jsonify({"error": "Model name must be a string"}), 400
+
+    if not model_name:
+        return jsonify({"error": "Missing model name"}), 400
+
+    target_raw = data.get("optimization_target", "balanced")
+    try:
+        optimization_target = str(target_raw).lower()
+    except Exception:
+        return jsonify({"error": "Optimization target must be a string"}), 400
+
+    if optimization_target not in ("balanced", "throughput", "latency"):
+        return jsonify({"error": "Invalid optimization_target"}), 400
+
+    run_index = data.get("run_index")
+    if not isinstance(run_index, int) or run_index < 0:
+        return jsonify({"error": "run_index must be a non-negative integer"}), 400
+
+    models = get_models()
+    model_info = models.get(model_name)
+
+    if not model_info:
+        return jsonify({"error": f"Unknown model '{model_name}'"}), 404
+
+    model_path_str = model_info.get("model_path", "")
+    if not model_path_str:
+        return jsonify({"error": f"Model '{model_name}' has no associated file path"}), 400
+
+    try:
+        from webapp.config import resolve_model_path
+        model_path = resolve_model_path(model_path_str)
+        if not model_path.exists():
+            return jsonify({"error": f"Model file not found: {model_path}"}), 404
+    except Exception as e:
+        log.exception(f"Failed to resolve model path for '{model_name}'")
+        return jsonify({"error": f"Failed to resolve model path: {e}"}), 500
+
+    try:
+        from webapp.optimizer import BenchmarkOptimizer
+        hardware_info = get_hardware_info()
+        optimizer = BenchmarkOptimizer(config.BENCHMARK_CACHE_DIR)
+
+        success = optimizer.delete_benchmark_run(str(model_path), hardware_info, optimization_target, run_index)
+
+        if success:
+            log.info(f"Deleted benchmark run {run_index} for '{model_name}'")
+            return jsonify({"success": True, "run_index": run_index})
+        else:
+            return jsonify({"error": "Failed to delete run (may be pinned or not found)"}), 400
+
+    except Exception as e:
+        log.exception(f"Failed to delete benchmark run for '{model_name}'")
+        return jsonify({"error": f"Delete operation failed: {str(e)}"}), 500
+
+
 @system_bp.route("/api/benchmark-history/compare", methods=["POST"])
 def api_benchmark_history_compare():
     """

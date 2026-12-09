@@ -5122,6 +5122,9 @@ Scheduled Benchmark Details:
               <button class="btn btn-secondary btn-sm pin-run-btn" data-run-index="${run.originalIndex}" data-pinned="${isPinned}" title="${isPinned ? 'Unpin' : 'Pin'} this run">
                 ${isPinned ? '📌 Unpin' : '📌 Pin'}
               </button>
+              <button class="btn btn-secondary btn-sm delete-run-btn" data-run-index="${run.originalIndex}" data-pinned="${isPinned}" title="Delete this run" style="${isPinned ? 'opacity: 0.5; cursor: not-allowed;' : ''}">
+                🗑️ Delete
+              </button>
             </div>
           </div>
         `;
@@ -5481,11 +5484,82 @@ Scheduled Benchmark Details:
           btn.disabled = false;
           btn.textContent = '📊 Compare';
         }
-      };
-    });
-    
-    // Export history button
-    const exportBtn = container.querySelector('#export-history-btn');
+       };
+     });
+     
+     // Delete run buttons
+     container.querySelectorAll('.delete-run-btn').forEach(btn => {
+       btn.onclick = async () => {
+         const runIndex = parseInt(btn.dataset.runIndex, 10);
+         const isPinned = btn.dataset.pinned === 'true';
+         
+         if (isPinned) {
+           alert('Cannot delete a pinned run. Unpin it first.');
+           return;
+         }
+         
+         if (!confirm('Are you sure you want to delete this benchmark run? This action cannot be undone.')) {
+           return;
+         }
+         
+         btn.disabled = true;
+         btn.textContent = '🗑️ Deleting...';
+         
+         try {
+           const resp = await fetch('/api/benchmark-history/delete', {
+             method: 'POST',
+             headers: { 'Content-Type': 'application/json' },
+             body: JSON.stringify({
+               model: modelName,
+               optimization_target: optimizationTarget,
+               run_index: runIndex
+             })
+           });
+           
+           const data = await resp.json();
+           
+           if (data.success) {
+             // Remove the run item from the DOM
+             const runItem = btn.closest('.history-run-item');
+             if (runItem) {
+               runItem.remove();
+             }
+             
+             // Update history count in tab button
+             const historyTabBtn = modal.querySelector('.benchmark-tab-btn[data-tab="history"]');
+             if (historyTabBtn) {
+               const currentCount = parseInt(historyTabBtn.textContent.match(/\d+/)?.[0] || '0', 10);
+               if (currentCount > 0) {
+                 historyTabBtn.textContent = `📈 History (${currentCount - 1} runs)`;
+               }
+             }
+             
+             // Refresh trend chart
+             const historyResp = await fetch('/api/benchmark-history', {
+               method: 'POST',
+               headers: { 'Content-Type': 'application/json' },
+               body: JSON.stringify({ model: modelName })
+             });
+             const historyData = await historyResp.json();
+             if (historyData.history) {
+               drawTrendChart(modal, historyData.history);
+             }
+           } else {
+             alert(`Failed to delete run: ${data.error}`);
+             btn.textContent = '🗑️ Delete';
+             btn.disabled = false;
+           }
+         } catch (err) {
+           console.error('Delete failed:', err);
+           alert(`Error: ${err.message}`);
+           btn.textContent = '🗑️ Delete';
+           btn.disabled = false;
+         }
+       };
+     });
+     
+     // Export history button
+     const exportBtn = container.querySelector('#export-history-btn');
     if (exportBtn) {
       exportBtn.onclick = async () => {
         const originalText = exportBtn.textContent;
@@ -5617,6 +5691,9 @@ Scheduled Benchmark Details:
             </button>
             <button class="btn btn-secondary btn-sm pin-run-btn" data-run-index="${run.originalIndex}" data-pinned="${isPinned}" title="${isPinned ? 'Unpin' : 'Pin'} this run">
               ${isPinned ? '📌 Unpin' : '📌 Pin'}
+            </button>
+            <button class="btn btn-secondary btn-sm delete-run-btn" data-run-index="${run.originalIndex}" data-pinned="${isPinned}" title="Delete this run" style="${isPinned ? 'opacity: 0.5; cursor: not-allowed;' : ''}">
+              🗑️ Delete
             </button>
           </div>
         </div>

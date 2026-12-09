@@ -596,6 +596,49 @@ class BenchmarkOptimizer:
             log.error(f"Failed to pin/unpin benchmark run: {e}")
             return False
 
+    def delete_benchmark_run(self, model_path: str, hardware_info: Dict[str, Any],
+                            optimization_target: str, run_index: int) -> bool:
+        """
+        Delete a benchmark run from history.
+
+        Args:
+            model_path: Path to model file
+            hardware_info: Current hardware information
+            optimization_target: Optimization target
+            run_index: Index of the run in history (0 = oldest)
+
+        Returns:
+            True if successful, False otherwise
+        """
+        cache_key = self._generate_cache_key(model_path, hardware_info, optimization_target)
+        cache_path = self._get_cache_path(cache_key)
+
+        if not cache_path.exists():
+            return False
+
+        try:
+            with open(cache_path, 'r') as f:
+                cached = json.load(f)
+
+            if "history" not in cached or run_index >= len(cached["history"]):
+                return False
+
+            # Prevent deleting pinned runs (user must unpin first)
+            if cached["history"][run_index].get("pinned", False):
+                log.warning(f"Cannot delete pinned run {run_index} for {cache_key}")
+                return False
+
+            del cached["history"][run_index]
+
+            with open(cache_path, 'w') as f:
+                json.dump(cached, f, indent=2)
+
+            log.info(f"Deleted benchmark run {run_index} for {cache_key}")
+            return True
+        except Exception as e:
+            log.error(f"Failed to delete benchmark run: {e}")
+            return False
+
     def compare_benchmark_runs(self, model_path: str, hardware_info: Dict[str, Any],
                                 optimization_target: str, current_index: int = -1,
                                 baseline_index: Optional[int] = None) -> Optional[Dict[str, Any]]:
