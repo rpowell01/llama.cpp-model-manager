@@ -1569,6 +1569,7 @@ class BenchmarkOptimizer:
         _register_optimizer(model_path, self)
         
         try:
+            log.info(f"deep_sweep called with n_cpu_moe={n_cpu_moe}, model_ctx_size={model_ctx_size}")
             # Initialize progress tracking
             start_time = time.time()
             _set_benchmark_progress(model_path, {

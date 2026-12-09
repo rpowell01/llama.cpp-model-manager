@@ -1218,6 +1218,7 @@ def api_benchmark_deep_sweep():
         # Get n_cpu_moe and ctx_size from model config
         n_cpu_moe = model_info.get("n_cpu_moe", 0)
         model_ctx_size = model_info.get("ctx_size", 0)
+        log.info(f"API: model_info n_cpu_moe={n_cpu_moe}, ctx_size={model_ctx_size}")
         
         result = optimizer.deep_sweep(
             str(model_path),

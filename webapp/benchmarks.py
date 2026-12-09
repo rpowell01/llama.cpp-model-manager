@@ -644,6 +644,7 @@ class BenchmarkRunner:
             n_gen=config_dict.get("n_gen", 128),
             n_cpu_moe=config_dict.get("n_cpu_moe", 0),
         )
+        log.info(f"_dict_to_config: read n_cpu_moe={config_dict.get('n_cpu_moe', 0)} from config_dict")
 
     @staticmethod
     def parse_output(
