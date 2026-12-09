@@ -167,9 +167,10 @@ class BenchmarkRunner:
         # Use PowerShell wrapper on Windows (for .exe files) - same pattern as llama-server wrapper
         if self._bench_wrapper_ps1.exists():
             wrapper_path = self._bench_wrapper_ps1
-            # Convert paths to Windows format
-            wrapper_windows = str(wrapper_path).replace("/mnt/c/", "C:/").replace("/", "\\")
-            binary_windows = binary_str.replace("/mnt/c/", "C:/").replace("/", "\\")
+            # Convert paths to Windows format with FORWARD SLASHES (PowerShell accepts them)
+            # Match llama-server wrapper pattern exactly
+            wrapper_windows = str(wrapper_path).replace("/mnt/c/", "C:/").replace("/", "/")
+            binary_windows = binary_str.replace("/mnt/c/", "C:/").replace("/", "/")
             
             # Build command: powershell.exe -ExecutionPolicy Bypass -File "wrapper.ps1" "binary.exe" args...
             # The wrapper uses explicit positional parameter for binary path + ValueFromRemainingArguments for args
