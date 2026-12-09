@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 import webapp.config as config
-from webapp.config import WSL, WINDOWS
+from webapp.config import WSL, WINDOWS, BASE_DIR
 from webapp.processes import _get_intel_env
 
 log = logging.getLogger("llamaweb.benchmarks")
@@ -146,6 +146,61 @@ class BenchmarkRunner:
             log.info(f"Found llama-batched-bench: {self._batched_bench_binary}")
         else:
             log.warning("llama-batched-bench not found")
+
+        # Locate wrapper scripts for Windows binaries on WSL
+        self._bench_wrapper_ps1 = BASE_DIR / "webapp" / "scripts" / "llama-bench-wrapper.ps1"
+        self._bench_wrapper_sh = BASE_DIR / "webapp" / "scripts" / "llama-bench-sycl-wrapper.sh"
+
+    def _build_wrapped_command(self, binary: Path, cmd: list[str]) -> tuple[list[str] | str, Path | None, dict | None]:
+        """
+        Build command with wrapper script for Windows binaries on WSL.
+        
+        Returns:
+            (wrapped_cmd, cwd, env) - wrapped command (list or string for shell), working directory, environment
+        """
+        binary_str = str(binary)
+        
+        # If not WSL or not a Windows binary, return original command
+        if not WSL or not binary_str.endswith('.exe'):
+            return cmd, binary.parent if WSL and binary_str.endswith('.exe') else None, None
+        
+        # Use PowerShell wrapper on Windows (for .exe files)
+        if self._bench_wrapper_ps1.exists():
+            wrapper_path = self._bench_wrapper_ps1
+            # Convert paths to Windows format
+            wrapper_windows = str(wrapper_path).replace("/mnt/c/", "C:/").replace("/", "\\")
+            binary_windows = binary_str.replace("/mnt/c/", "C:/").replace("/", "\\")
+            
+            # Build command: powershell.exe -ExecutionPolicy Bypass -File "wrapper.ps1" "binary.exe" args...
+            # The wrapper takes binary path as first arg, then remaining args
+            cmd_win = [binary_windows] + cmd[1:]  # Replace binary path with Windows path
+            wrapper_cmd = f'powershell.exe -ExecutionPolicy Bypass -File "{wrapper_windows}" ' + ' '.join(f'"{arg}"' if ' ' in arg else arg for arg in cmd_win)
+            
+            log.info(f"Using PowerShell wrapper for Windows binary: {wrapper_windows}")
+            log.info(f"Full command: {wrapper_cmd}")
+            
+            # Use binary's directory as working directory
+            cwd = binary.parent
+            return wrapper_cmd, cwd, None  # String command for shell=True
+        
+        # Fallback to bash wrapper (for Linux binaries on WSL)
+        elif self._bench_wrapper_sh.exists():
+            wrapper_path = self._bench_wrapper_sh
+            binary_linux = binary_str  # Already in Linux format
+            
+            # Build command: /path/to/wrapper.sh /path/to/binary args...
+            cmd_linux = [binary_linux] + cmd[1:]
+            wrapper_cmd = [str(wrapper_path)] + cmd_linux
+            
+            log.info(f"Using bash wrapper for binary: {wrapper_path}")
+            log.info(f"Full command: {' '.join(wrapper_cmd)}")
+            
+            cwd = binary.parent
+            return wrapper_cmd, cwd, None
+        
+        # No wrapper found, fall back to direct execution with env vars
+        log.warning(f"No wrapper script found for {binary}, using direct execution with env vars")
+        return cmd, binary.parent, None
 
     def _resolve_server_dir(self, llama_server_dir: str | Path | None) -> Path:
         """Resolve the llama.cpp server directory."""
@@ -380,9 +435,30 @@ class BenchmarkRunner:
                 command=[],
             )
 
-        # Build command
-        cmd = self._build_bench_command(binary, config, is_batched)
-        log.info(f"Running {'batched ' if is_batched else ''}benchmark: {' '.join(cmd)}")
+        # Build base command
+        base_cmd = self._build_bench_command(binary, config, is_batched)
+        log.info(f"Running {'batched ' if is_batched else ''}benchmark: {' '.join(base_cmd)}")
+
+        # Build wrapped command for WSL + Windows binary
+        wrapped_cmd, wrapped_cwd, wrapped_env = self._build_wrapped_command(binary, base_cmd)
+        
+        # Determine if we need shell=True (for PowerShell wrapper string command)
+        use_shell = isinstance(wrapped_cmd, str)
+        
+        # Build environment with Intel GPU variables (fallback if no wrapper)
+        env = os.environ.copy()
+        env["ONEAPI_DEVICE_SELECTOR"] = "opencl:gpu"
+        env["SYCL_DEVICE_FILTER"] = "opencl:gpu"
+        env["GGML_SYCL_USE_LEVEL_ZERO_API"] = "0"
+        # Include Intel oneAPI library paths if available
+        intel_env = _get_intel_env()
+        if intel_env:
+            for key, value in intel_env.items():
+                env[key] = value
+        
+        # Override with wrapper-specific env if provided
+        if wrapped_env:
+            env.update(wrapped_env)
 
         all_metrics: list[dict[str, Any]] = []
         total_duration = 0.0
@@ -403,34 +479,15 @@ class BenchmarkRunner:
                 break
             
             try:
-                # Use binary's directory as working directory for Windows binaries on WSL
-                # Running from WSL temp directory breaks SYCL/Level Zero initialization
-                binary_for_cwd = self._batched_bench_binary if is_batched else self._bench_binary
-                if WSL and binary_for_cwd and str(binary_for_cwd).endswith('.exe'):
-                    cwd = binary_for_cwd.parent
-                else:
-                    cwd = None
-                
-                # Build environment with Intel GPU variables (same as llama-server wrapper)
-                # Force OpenCL backend over Level Zero to avoid SYCL errors
-                env = os.environ.copy()
-                env["ONEAPI_DEVICE_SELECTOR"] = "opencl:gpu"
-                env["SYCL_DEVICE_FILTER"] = "opencl:gpu"
-                env["GGML_SYCL_USE_LEVEL_ZERO_API"] = "0"
-                # Include Intel oneAPI library paths if available
-                intel_env = _get_intel_env()
-                if intel_env:
-                    for key, value in intel_env.items():
-                        env[key] = value
-                
                 # Use Popen for cancellation support
                 self._active_process = subprocess.Popen(
-                    cmd,
-                    cwd=cwd,
+                    wrapped_cmd,
+                    cwd=wrapped_cwd,
                     env=env,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE,
                     text=True,
+                    shell=use_shell,
                 )
                 
                 # Wait for process or cancellation
