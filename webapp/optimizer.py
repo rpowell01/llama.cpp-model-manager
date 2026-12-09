@@ -1530,6 +1530,7 @@ class BenchmarkOptimizer:
         platform: Optional[str] = None,
         backend: Optional[str] = None,
         n_cpu_moe: int = 0,
+        model_ctx_size: Optional[int] = None,
     ) -> Dict[str, Any]:
         """
         Run a focused deep sweep using llama-batched-bench native sweep capability.
@@ -1601,9 +1602,13 @@ class BenchmarkOptimizer:
             cpu_physical = hardware_info.get("cpu_count_physical", 8)
             mem_total = hardware_info.get("memory_total_gb", 32)
             
-            # Get model max context size
-            model_ctx = self._get_model_max_context(model_path, hardware_info)
-            log.info(f"Model max context size: {model_ctx}")
+            # Get model max context size - use passed model_ctx_size if provided, otherwise get from model
+            if model_ctx_size is not None:
+                model_ctx = model_ctx_size
+                log.info(f"Using model configured context size: {model_ctx}")
+            else:
+                model_ctx = self._get_model_max_context(model_path, hardware_info)
+                log.info(f"Model max context size: {model_ctx}")
             
             # Update model_info with actual context size
             model_info["ctx_size"] = model_ctx

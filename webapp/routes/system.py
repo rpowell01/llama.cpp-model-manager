@@ -1215,8 +1215,9 @@ def api_benchmark_deep_sweep():
         
         optimizer = BenchmarkOptimizer(config.BENCHMARK_CACHE_DIR)
         
-        # Get n_cpu_moe from model config
+        # Get n_cpu_moe and ctx_size from model config
         n_cpu_moe = model_info.get("n_cpu_moe", 0)
+        model_ctx_size = model_info.get("ctx_size", 0)
         
         result = optimizer.deep_sweep(
             str(model_path),
@@ -1231,6 +1232,7 @@ def api_benchmark_deep_sweep():
             platform=platform if platform != "auto" else None,
             backend=backend if backend != "auto" else None,
             n_cpu_moe=n_cpu_moe,
+            model_ctx_size=model_ctx_size if model_ctx_size > 0 else None,
         )
         
         duration_sec = time_module.time() - start_time
