@@ -24,6 +24,7 @@ from typing import Any, Optional
 
 import webapp.config as config
 from webapp.config import WSL, WINDOWS
+from webapp.processes import _get_intel_env
 
 log = logging.getLogger("llamaweb.benchmarks")
 
@@ -410,10 +411,23 @@ class BenchmarkRunner:
                 else:
                     cwd = None
                 
+                # Build environment with Intel GPU variables (same as llama-server wrapper)
+                # Force OpenCL backend over Level Zero to avoid SYCL errors
+                env = os.environ.copy()
+                env["ONEAPI_DEVICE_SELECTOR"] = "opencl:gpu"
+                env["SYCL_DEVICE_FILTER"] = "opencl:gpu"
+                env["GGML_SYCL_USE_LEVEL_ZERO_API"] = "0"
+                # Include Intel oneAPI library paths if available
+                intel_env = _get_intel_env()
+                if intel_env:
+                    for key, value in intel_env.items():
+                        env[key] = value
+                
                 # Use Popen for cancellation support
                 self._active_process = subprocess.Popen(
                     cmd,
                     cwd=cwd,
+                    env=env,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE,
                     text=True,
