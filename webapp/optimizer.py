@@ -2035,6 +2035,7 @@ class BenchmarkOptimizer:
                             "n_gen": run_ntg,
                             "parallel": run_npl,
                             "timeout_sec": 600,
+                            "n_cpu_moe": n_cpu_moe,
                         })
                     except Exception as e:
                         self._active_runner = None
