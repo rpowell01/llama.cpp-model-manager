@@ -164,17 +164,19 @@ class BenchmarkRunner:
         if not WSL or not binary_str.endswith('.exe'):
             return cmd, binary.parent if WSL and binary_str.endswith('.exe') else None, None
         
-        # Use PowerShell wrapper on Windows (for .exe files) - same pattern as llama-server wrapper
+        # Use PowerShell wrapper on Windows (for .exe files) - with --% stop-parsing token
         if self._bench_wrapper_ps1.exists():
             wrapper_path = self._bench_wrapper_ps1
             # Convert paths to Windows format
             wrapper_windows = str(wrapper_path).replace("/mnt/c/", "C:/").replace("/", "\\")
             binary_windows = binary_str.replace("/mnt/c/", "C:/").replace("/", "\\")
             
-            # Build command: powershell.exe -ExecutionPolicy Bypass -File "wrapper.ps1" "binary.exe" args...
-            # The wrapper uses ValueFromRemainingArguments to capture all benchmark args
-            cmd_win = [binary_windows] + cmd[1:]
-            wrapper_cmd = f'powershell.exe -ExecutionPolicy Bypass -File "{wrapper_windows}" ' + ' '.join(f'"{arg}"' if ' ' in arg else arg for arg in cmd_win)
+            # Build command: powershell.exe -ExecutionPolicy Bypass -Command "& 'wrapper.ps1' --% 'binary.exe' args..."
+            # Using -Command with & allows --% to work properly (stop parsing)
+            # The wrapper expects binary path as first arg AFTER --%
+            all_args = [binary_windows] + cmd[1:]
+            benchmark_args = ' '.join(f'"{arg}"' if ' ' in arg else arg for arg in all_args)
+            wrapper_cmd = f'powershell.exe -ExecutionPolicy Bypass -Command "& \'{wrapper_windows}\' --% {benchmark_args}"'
             
             log.info(f"Using PowerShell wrapper for Windows binary: {wrapper_windows}")
             log.info(f"Full command: {wrapper_cmd}")

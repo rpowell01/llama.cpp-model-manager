@@ -1,17 +1,9 @@
 # Wrapper script to initialize Intel oneAPI environment and launch llama-bench.exe / llama-batched-bench.exe
 # Supports Intel Arc GPU via SYCL/OpenCL backend
-# Usage: llama-bench-wrapper.ps1 <path-to-bench-binary> [bench-args...]
+# Usage: llama-bench-wrapper.ps1 --% <path-to-bench-binary> [bench-args...]
+# The --% (stop parsing) token passes all remaining arguments directly to the benchmark binary
 
 param(
-    # First positional argument: path to benchmark binary (called by Flask app)
-    [Parameter(Position=0, Mandatory=$true)]
-    [string]$BenchBinaryPath,
-
-    # Catch-all for remaining arguments (passed to benchmark binary)
-    # This prevents PowerShell from trying to parse -m, -b, -t, etc. as script parameters
-    [Parameter(ValueFromRemainingArguments=$true)]
-    [string[]]$BenchArgs = @(),
-
     # Named parameters for Intel oneAPI configuration (must be passed by name, e.g. -OneApiPath)
     [Parameter(Mandatory=$false)]
     [string]$OneApiPath = "",
@@ -100,8 +92,15 @@ if ($enableIntelOneAPI) {
     Write-Host "Intel oneAPI configuration disabled" -ForegroundColor Yellow
 }
 
-# Remaining arguments for benchmark binary (captured via ValueFromRemainingArguments)
-$benchArgs = $BenchArgs
+# With --%, all arguments go to $args automatic variable
+# First argument is the benchmark binary path, rest are benchmark args
+if ($args.Count -lt 1) {
+    Write-Error "Missing benchmark binary path. Usage: llama-bench-wrapper.ps1 --% <bench-binary> [args...]"
+    return
+}
+
+$BenchBinaryPath = $args[0]
+$benchArgs = $args[1..($args.Count - 1)]
 
 # Debug
 Write-Host "Launching: $BenchBinaryPath $($benchArgs -join ' ')"
