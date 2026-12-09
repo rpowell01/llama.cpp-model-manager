@@ -1415,7 +1415,7 @@ class BenchmarkOptimizer:
             effective_backend = backend if backend is not None else self._backend
             runner = BenchmarkRunner(platform=effective_platform, backend=effective_backend, cancel_callback=cancel_callback)
             self._active_runner = runner
-        log.info(f"Deep sweep: passing n_cpu_moe={n_cpu_moe} to batched bench, type={type(n_cpu_moe)}")
+        log.info(f"Deep sweep: passing n_cpu_moe={n_cpu_moe} to batched bench, type={{type(n_cpu_moe)}}")
         try:
                 bench_result = runner.run_llama_batched_bench(model_path, {
                     "n_gpu_layers": base_config.get("n_gpu_layers", 99),
@@ -1570,7 +1570,7 @@ class BenchmarkOptimizer:
         
         try:
             log.info(f"deep_sweep called with n_cpu_moe={n_cpu_moe}, model_ctx_size={model_ctx_size}")
-            log.info(f"deep_sweep: n_cpu_moe type={type(n_cpu_moe)}, value={n_cpu_moe}")
+            log.info(f"deep_sweep: n_cpu_moe type={{type(n_cpu_moe)}}, value={n_cpu_moe}")
             # Initialize progress tracking
             start_time = time.time()
             _set_benchmark_progress(model_path, {
