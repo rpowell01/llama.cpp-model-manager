@@ -1,16 +1,25 @@
 # Wrapper script to initialize Intel oneAPI environment and launch llama-bench.exe / llama-batched-bench.exe
 # Supports Intel Arc GPU via SYCL/OpenCL backend
-# Usage: llama-bench-wrapper.ps1 --% <path-to-bench-binary> [bench-args...]
-# The --% (stop parsing) token passes all remaining arguments directly to the benchmark binary
+# Usage: llama-bench-wrapper.ps1 <path-to-bench-binary> [bench-args...]
+# Uses explicit positional parameter for binary path + ValueFromRemainingArguments for benchmark args
 
 param(
-    # Named parameters for Intel oneAPI configuration (must be passed by name, e.g. -OneApiPath)
-    [Parameter(Mandatory=$false)]
-    [string]$OneApiPath = "",
+    # First positional argument: path to benchmark binary (called by Flask app)
+    [Parameter(Position=0, Mandatory=$true)]
+    [string]$ExePath,
 
-    [string]$Version = "2026.2",
-    [string]$Arch = "intel64",  # Options: intel64, ia32
-    [string]$VsVersion = ""     # Optional: e.g., "vs2022" or "vs2026"
+    # Catch-all for remaining arguments (passed to benchmark binary)
+    # This prevents PowerShell from trying to parse -b, -t, -m, -ngl, etc. as script parameters
+    [Parameter(Position=1, ValueFromRemainingArguments=$true)]
+    [string[]]$Args = @(),
+
+    # Named parameters for Intel oneAPI configuration (must be passed by name, e.g. -OneApiRoot)
+    [Parameter(Mandatory=$false)]
+    [string]$OneApiRoot = "",
+
+    [string]$Ver = "2026.2",
+    [string]$Architecture = "intel64",  # Options: intel64, ia32
+    [string]$VisualStudio = ""     # Optional: e.g., "vs2022" or "vs2026"
 )
 
 # Enable/disable Intel oneAPI configuration
@@ -18,10 +27,10 @@ $enableIntelOneAPI = $true
 
 if ($enableIntelOneAPI) {
     # Determine OneAPI root path: parameter > env var > common install locations
-    if (-Not $OneApiPath) {
-        $OneApiPath = $env:ONEAPI_ROOT
+    if (-Not $OneApiRoot) {
+        $OneApiRoot = $env:ONEAPI_ROOT
     }
-    if (-Not $OneApiPath) {
+    if (-Not $OneApiRoot) {
         $CommonPaths = @(
             "C:\Program Files (x86)\Intel\oneAPI",
             "C:\Program Files\Intel\oneAPI",
@@ -29,38 +38,38 @@ if ($enableIntelOneAPI) {
             (Join-Path $env:ProgramFiles "Intel\oneAPI"),
             (Join-Path ${env:ProgramFiles(x86)} "Intel\oneAPI")
         )
-        $OneApiPath = $CommonPaths | Where-Object { Test-Path $_ } | Select-Object -First 1
+        $OneApiRoot = $CommonPaths | Where-Object { Test-Path $_ } | Select-Object -First 1
     }
 
-    if (-Not $OneApiPath) {
-        Write-Error "Could not locate Intel oneAPI installation. Set ONEAPI_ROOT env var or pass -OneApiPath parameter."
+    if (-Not $OneApiRoot) {
+        Write-Error "Could not locate Intel oneAPI installation. Set ONEAPI_ROOT env var or pass -OneApiRoot parameter."
         Write-Error "Searched: $($CommonPaths -join ', ')"
         return
     }
 
-    Write-Host "Using Intel oneAPI at: $OneApiPath" -ForegroundColor Cyan
+    Write-Host "Using Intel oneAPI at: $OneApiRoot" -ForegroundColor Cyan
 
     # Locate the initialization script (checks versioned, then root setvars.bat)
     $PossiblePaths = @(
-        (Join-Path $OneApiPath "$Version\oneapi-vars.bat"),
-        (Join-Path $OneApiPath "2026.2.0\oneapi-vars.bat"),
-        (Join-Path $OneApiPath "setvars.bat")
+        (Join-Path $OneApiRoot "$Ver\oneapi-vars.bat"),
+        (Join-Path $OneApiRoot "2026.2.0\oneapi-vars.bat"),
+        (Join-Path $OneApiRoot "setvars.bat")
     )
 
     $BatScript = $PossiblePaths | Where-Object { Test-Path $_ } | Select-Object -First 1
 
     if (-Not $BatScript) {
-        Write-Error "Could not find oneapi-vars.bat or setvars.bat under: $OneApiPath"
+        Write-Error "Could not find oneapi-vars.bat or setvars.bat under: $OneApiRoot"
         Write-Error "Searched: $($PossiblePaths -join ', ')"
         return
     }
 
     # Build arguments
-    $ArgsList = @($Arch)
-    if ($VsVersion -ne "") { $ArgsList += $VsVersion }
+    $ArgsList = @($Architecture)
+    if ($VisualStudio -ne "") { $ArgsList += $VisualStudio }
     $ArgString = $ArgsList -join " "
 
-    Write-Host "Initializing Intel oneAPI $Version from: $BatScript" -ForegroundColor Cyan
+    Write-Host "Initializing Intel oneAPI $Ver from: $BatScript" -ForegroundColor Cyan
 
     # Execute the batch file in cmd.exe and capture the resulting environment variables
     $CmdCommand = "`"$BatScript`" $ArgString > nul && set"
@@ -73,7 +82,7 @@ if ($enableIntelOneAPI) {
     }
 
     if ($env:SETVARS_COMPLETED -eq "1") {
-        Write-Host "Intel oneAPI $Version environment successfully enabled." -ForegroundColor Green
+        Write-Host "Intel oneAPI $Ver environment successfully enabled." -ForegroundColor Green
     } else {
         Write-Warning "Initialization finished, but SETVARS_COMPLETED was not detected."
     }
@@ -92,15 +101,11 @@ if ($enableIntelOneAPI) {
     Write-Host "Intel oneAPI configuration disabled" -ForegroundColor Yellow
 }
 
-# With --%, all arguments go to $args automatic variable
-# First argument is the benchmark binary path, rest are benchmark args
-if ($args.Count -lt 1) {
-    Write-Error "Missing benchmark binary path. Usage: llama-bench-wrapper.ps1 --% <bench-binary> [args...]"
-    return
-}
+# Benchmark binary path (from positional parameter 0)
+$BenchBinaryPath = $ExePath
 
-$BenchBinaryPath = $args[0]
-$benchArgs = $args[1..($args.Count - 1)]
+# Remaining arguments for benchmark binary (from ValueFromRemainingArguments)
+$benchArgs = $Args
 
 # Debug
 Write-Host "Launching: $BenchBinaryPath $($benchArgs -join ' ')"
