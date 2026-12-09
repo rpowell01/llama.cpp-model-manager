@@ -538,6 +538,8 @@ class BenchmarkRunner:
                         log.info(f"Repetition {rep + 1} completed in {rep_duration:.2f}s: {metrics}")
                     else:
                         log.warning(f"Repetition {rep + 1} produced no parseable metrics")
+                        log.debug(f"Raw stdout (first 2000 chars): {stdout[:2000]}")
+                        log.debug(f"Raw stderr (first 2000 chars): {stderr[:2000]}")
                 except (json.JSONDecodeError, ValueError) as e:
                     log.error(f"Failed to parse output from repetition {rep + 1}: {e}")
                     last_error = str(e)
