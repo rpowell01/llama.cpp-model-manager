@@ -477,6 +477,11 @@ class BenchmarkOptimizer:
                 
                 cached["history"] = valid_history
                 
+                # Handle empty history (e.g., after deleting all entries)
+                if not valid_history:
+                    log.info(f"History is empty for key {cache_key}")
+                    return None
+                
                 # Check hardware against the most recent entry
                 latest_entry = valid_history[-1]
                 cached_hw_info = latest_entry.get("hardware_info", {})
@@ -743,13 +748,17 @@ class BenchmarkOptimizer:
         Args:
             model_path: Path to model file
             hardware_info: Current hardware information
-            optimization_target: Optimization target
-            run_index: Index of the run in history (0 = oldest)
+            optimization_target: Optimization target ('balanced', 'throughput', 'latency', or 'all')
+            run_index: Index of the run in history (0 = oldest). If optimization_target='all',
+                      this is the index in the combined history across all targets.
             pinned: Whether to pin (True) or unpin (False)
             
         Returns:
             True if successful, False otherwise
         """
+        if optimization_target == "all":
+            return self._pin_benchmark_run_all_targets(model_path, hardware_info, run_index, pinned)
+
         cache_key = self._generate_cache_key(model_path, hardware_info, optimization_target)
         cache_path = self._get_cache_path(cache_key)
         
@@ -774,6 +783,75 @@ class BenchmarkOptimizer:
             log.error(f"Failed to pin/unpin benchmark run: {e}")
             return False
 
+    def _pin_benchmark_run_all_targets(self, model_path: str, hardware_info: Dict[str, Any],
+                                        run_index: int, pinned: bool = True) -> bool:
+        """
+        Pin or unpin a benchmark run from the combined history across all targets.
+        
+        Args:
+            model_path: Path to model file
+            hardware_info: Current hardware information
+            run_index: Index in the combined history (0 = oldest)
+            pinned: Whether to pin (True) or unpin (False)
+            
+        Returns:
+            True if successful, False otherwise
+        """
+        # First, get the combined history to find the target run
+        history_data = self.get_benchmark_history(model_path, hardware_info, optimization_target="all")
+        
+        if not history_data or "history" not in history_data:
+            return False
+        
+        combined_history = history_data["history"]
+        if run_index >= len(combined_history):
+            return False
+        
+        target_run = combined_history[run_index]
+        target_timestamp = target_run.get("timestamp")
+        
+        # Search all cache files that match this model
+        model_hash = self._compute_model_content_hash(model_path)
+        try:
+            model_size = os.path.getsize(model_path)
+        except OSError:
+            model_size = None
+        
+        for cache_file in self.cache_dir.glob("*.json"):
+            try:
+                with open(cache_file, 'r') as f:
+                    cached = json.load(f)
+            except (json.JSONDecodeError, OSError):
+                continue
+            
+            if not self._cache_matches_model(cached, model_path, model_hash, model_size):
+                continue
+            
+            if "history" not in cached:
+                continue
+            
+            # Find the matching run in this cache by timestamp
+            local_index = None
+            for i, entry in enumerate(cached["history"]):
+                if entry.get("timestamp") == target_timestamp:
+                    local_index = i
+                    break
+            
+            if local_index is None:
+                continue
+            
+            # Found it! Update the pinned status
+            cached["history"][local_index]["pinned"] = pinned
+            
+            with open(cache_file, 'w') as f:
+                json.dump(cached, f, indent=2)
+            
+            log.info(f"{'Pinned' if pinned else 'Unpinned'} benchmark run {run_index} (local_index={local_index}) in {cache_file.name}")
+            return True
+        
+        log.warning(f"Could not find matching run in any cache for timestamp {target_timestamp}")
+        return False
+
     def delete_benchmark_run(self, model_path: str, hardware_info: Dict[str, Any],
                             optimization_target: str, run_index: int) -> bool:
         """
@@ -782,12 +860,16 @@ class BenchmarkOptimizer:
         Args:
             model_path: Path to model file
             hardware_info: Current hardware information
-            optimization_target: Optimization target
-            run_index: Index of the run in history (0 = oldest)
+            optimization_target: Optimization target ('balanced', 'throughput', 'latency', or 'all')
+            run_index: Index of the run in history (0 = oldest). If optimization_target='all',
+                      this is the index in the combined history across all targets.
 
         Returns:
             True if successful, False otherwise
         """
+        if optimization_target == "all":
+            return self._delete_benchmark_run_all_targets(model_path, hardware_info, run_index)
+
         cache_key = self._generate_cache_key(model_path, hardware_info, optimization_target)
         cache_path = self._get_cache_path(cache_key)
 
@@ -816,6 +898,78 @@ class BenchmarkOptimizer:
         except Exception as e:
             log.error(f"Failed to delete benchmark run: {e}")
             return False
+
+    def _delete_benchmark_run_all_targets(self, model_path: str, hardware_info: Dict[str, Any],
+                                           run_index: int) -> bool:
+        """
+        Delete a benchmark run from the combined history across all targets.
+        
+        Args:
+            model_path: Path to model file
+            hardware_info: Current hardware information
+            run_index: Index in the combined history (0 = oldest)
+            
+        Returns:
+            True if successful, False otherwise
+        """
+        # First, get the combined history to find which target and timestamp
+        history_data = self.get_benchmark_history(model_path, hardware_info, optimization_target="all")
+        
+        if not history_data or "history" not in history_data:
+            return False
+        
+        combined_history = history_data["history"]
+        if run_index >= len(combined_history):
+            return False
+        
+        target_run = combined_history[run_index]
+        target_timestamp = target_run.get("timestamp")
+        
+        # Search all cache files that match this model to find the one containing this run
+        model_hash = self._compute_model_content_hash(model_path)
+        try:
+            model_size = os.path.getsize(model_path)
+        except OSError:
+            model_size = None
+        
+        for cache_file in self.cache_dir.glob("*.json"):
+            try:
+                with open(cache_file, 'r') as f:
+                    cached = json.load(f)
+            except (json.JSONDecodeError, OSError):
+                continue
+            
+            if not self._cache_matches_model(cached, model_path, model_hash, model_size):
+                continue
+            
+            if "history" not in cached:
+                continue
+            
+            # Find the matching run in this cache by timestamp
+            local_index = None
+            for i, entry in enumerate(cached["history"]):
+                if entry.get("timestamp") == target_timestamp:
+                    local_index = i
+                    break
+            
+            if local_index is None:
+                continue  # This cache doesn't have the run we want
+            
+            # Found it! Prevent deleting pinned runs
+            if cached["history"][local_index].get("pinned", False):
+                log.warning(f"Cannot delete pinned run {local_index} for {cache_file.name}")
+                return False
+            
+            del cached["history"][local_index]
+            
+            with open(cache_file, 'w') as f:
+                json.dump(cached, f, indent=2)
+            
+            log.info(f"Deleted benchmark run {run_index} (local_index={local_index}) from {cache_file.name}")
+            return True
+        
+        log.warning(f"Could not find matching run in any cache for timestamp {target_timestamp}")
+        return False
 
     def compare_benchmark_runs(self, model_path: str, hardware_info: Dict[str, Any],
                                 optimization_target: str, current_index: int = -1,

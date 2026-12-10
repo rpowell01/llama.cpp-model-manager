@@ -1375,7 +1375,7 @@ def api_benchmark_history_pin():
     Request body:
         {
             "model": "string",
-            "optimization_target": "balanced"|"throughput"|"latency",
+            "optimization_target": "balanced"|"throughput"|"latency"|"all",
             "run_index": int,
             "pinned": boolean
         }
@@ -1401,7 +1401,7 @@ def api_benchmark_history_pin():
     except Exception:
         return jsonify({"error": "Optimization target must be a string"}), 400
     
-    if optimization_target not in ("balanced", "throughput", "latency"):
+    if optimization_target not in ("balanced", "throughput", "latency", "all"):
         return jsonify({"error": "Invalid optimization_target"}), 400
     
     run_index = data.get("run_index")
@@ -1475,13 +1475,13 @@ def api_benchmark_history_delete():
     if not model_name:
         return jsonify({"error": "Missing model name"}), 400
 
-    target_raw = data.get("optimization_target", "balanced")
+    target_raw = data.get("optimization_target", "all")
     try:
         optimization_target = str(target_raw).lower()
     except Exception:
         return jsonify({"error": "Optimization target must be a string"}), 400
 
-    if optimization_target not in ("balanced", "throughput", "latency"):
+    if optimization_target not in ("balanced", "throughput", "latency", "all"):
         return jsonify({"error": "Invalid optimization_target"}), 400
 
     run_index = data.get("run_index")

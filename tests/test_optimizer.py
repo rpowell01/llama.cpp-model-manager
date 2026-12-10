@@ -162,6 +162,86 @@ class TestBenchmarkOptimizer(unittest.TestCase):
         self.assertEqual(result["history"][0]["optimization_target"], "throughput")
         self.assertEqual(result["benchmark_results"][0]["tg_avg"], 42.0)
 
+    def test_delete_benchmark_run_all_targets(self) -> None:
+        """Delete works across multiple cache files when using optimization_target='all'."""
+        cache_dir = self.test_dir / "cache"
+        optimizer = BenchmarkOptimizer(cache_dir=cache_dir)
+        ts = time.time()
+        entry_a = {
+            "timestamp": ts,
+            "hardware_info": self.hardware_info,
+            "benchmark_results": [{"success": True, "tg_avg": 10.0}],
+            "optimal_settings": {"n_gpu_layers": 10},
+            "optimization_target": "balanced",
+            "model_info": self.model_info,
+        }
+        entry_b = {
+            "timestamp": ts + 1000,
+            "hardware_info": self.hardware_info,
+            "benchmark_results": [{"success": True, "tg_avg": 20.0}],
+            "optimal_settings": {"n_gpu_layers": 20},
+            "optimization_target": "throughput",
+            "model_info": self.model_info,
+        }
+        (cache_dir / "a.json").write_text(json.dumps({"history": [entry_a]}))
+        (cache_dir / "b.json").write_text(json.dumps({"history": [entry_b]}))
+
+        # Combined history should have 2 entries
+        result = optimizer.get_benchmark_history(
+            str(self.model_path), self.hardware_info, optimization_target="all"
+        )
+        self.assertEqual(result["history_count"], 2)
+
+        # Delete first entry (index 0)
+        success = optimizer.delete_benchmark_run(
+            str(self.model_path), self.hardware_info, "all", 0
+        )
+        self.assertTrue(success)
+
+        # Should have 1 entry left
+        result = optimizer.get_benchmark_history(
+            str(self.model_path), self.hardware_info, optimization_target="all"
+        )
+        self.assertEqual(result["history_count"], 1)
+        self.assertEqual(result["history"][0]["benchmark_results"][0]["tg_avg"], 20.0)
+
+    def test_delete_pinned_run_fails(self) -> None:
+        """Pinned runs cannot be deleted."""
+        cache_dir = self.test_dir / "cache"
+        optimizer = BenchmarkOptimizer(cache_dir=cache_dir)
+        ts = time.time()
+        entry = {
+            "timestamp": ts,
+            "hardware_info": self.hardware_info,
+            "benchmark_results": [{"success": True, "tg_avg": 10.0}],
+            "optimal_settings": {"n_gpu_layers": 10},
+            "optimization_target": "balanced",
+            "model_info": self.model_info,
+        }
+        (cache_dir / "pinned.json").write_text(json.dumps({"history": [entry]}))
+
+        # Pin the run
+        success = optimizer.pin_benchmark_run(
+            str(self.model_path), self.hardware_info, "all", 0, True
+        )
+        self.assertTrue(success)
+
+        # Try to delete - should fail
+        success = optimizer.delete_benchmark_run(
+            str(self.model_path), self.hardware_info, "all", 0
+        )
+        self.assertFalse(success)
+
+        # Unpin and try again - should succeed
+        success = optimizer.pin_benchmark_run(
+            str(self.model_path), self.hardware_info, "all", 0, False
+        )
+        self.assertTrue(success)
+        success = optimizer.delete_benchmark_run(
+            str(self.model_path), self.hardware_info, "all", 0
+        )
+        self.assertTrue(success)
+
     def test_generate_config_combinations(self) -> None:
         """Test config combination generation."""
         optimizer = BenchmarkOptimizer()

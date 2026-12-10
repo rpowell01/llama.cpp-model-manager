@@ -1,0 +1,116 @@
+{
+  "formula": "auto-plan-scheduled-benchmarks",
+  "description": "Auto-generated plan: Add scheduled benchmarking with date/time picker for future execution during idle periods",
+  "type": "workflow",
+  "version": 1,
+  "steps": [
+    {
+      "id": "epic-scheduled-benchmarks",
+      "title": "Epic: Add Scheduled Benchmarking with Future Date/Time Execution",
+      "description": "Epic task tracking all scheduled benchmarking improvements. This epic encompasses adding a date/time scheduler to the Performance Benchmarking section so benchmarks can be automatically run when the machine is not in use / idle.\n\n### Mandatory Code Review Gate\nBefore completing this bead, check for changes first:\n\n```bash\ngit diff HEAD --stat\ngit diff --cached --stat\n```\n\n**Only if** the above shows any file modifications (non-empty diff, not just up to date message), then you MUST invoke the bd-code-reviewer sub-agent. You must continue fixing issues and re-invoking the bd-code-reviewer until the response is exactly: APPROVED. Re-invoke for any non-APPROVED response, including invalid responses or errors. (Do not commit and push changes until code review is APPROVED).\n\n**IMPORTANT**: Before invoking the bd-code-reviewer, provide a full git diff of your changes:\n```bash\ngit diff HEAD\n```\nInclude the complete diff output in your invocation.\n\nIf there are **no file changes to review**, skip this gate and proceed directly to closing the bead.\n\n### Environment Isolation\nYou are executing in an isolated git worktree. Verify your environment:\n`git rev-parse --is-inside-work-tree` returns `true`. MUST confine ALL file operations to the current working directory and subdirectories. DO NOT modify files outside this environment, including the main branch or other worktrees.",
+      "priority": 1,
+      "tags": [
+        "frontend",
+        "backend",
+        "benchmark",
+        "scheduler"
+      ],
+      "estimates": {
+        "total": 24,
+        "unit": "hours"
+      },
+      "needs": [
+        "task-1-schedule-ui",
+        "task-2-schedule-api",
+        "task-3-scheduler-integration",
+        "task-4-storage-model",
+        "task-5-notifications"
+      ]
+    },
+    {
+      "id": "task-1-schedule-ui",
+      "title": "Add Date/Time Scheduler UI to Performance Benchmarking Section",
+      "description": "Add a scheduling UI component to the Performance Benchmarking section in the Model Properties Panel.\n\n### Changes needed:\n1. Add date/time picker input (flatpickr or native datetime-local) in the benchmark configuration area\n2. Add \"Schedule for Later\" button next to existing \"Run Benchmark\" buttons\n3. Show scheduled benchmarks list with next run time, status (pending/running/completed/failed)\n3. Add \"Cancel Scheduled\" action for pending benchmarks\n4. Show recurring schedule options: one-time, daily, weekly, monthly\n5. Add timezone display and \"Run when idle\" checkbox (uses system idle detection)\n6. Display estimated duration and resource usage warning\n\n### Files to modify:\n- webapp/static/js/ui-controls.js: Add scheduling UI to model properties panel\n- webapp/templates/index.html: Add flatpickr CSS/JS if not present\n- webapp/static/css/components/modals.css: Add scheduling UI styles\n\n### Mandatory Code Review Gate\nBefore completing this bead, check for changes first:\n\n```bash\ngit diff HEAD --stat\ngit diff --cached --stat\n```\n\n**Only if** the above shows any file modifications (non-empty diff, not just up to date message), then you MUST invoke the bd-code-reviewer sub-agent. You must continue fixing issues and re-invoking the bd-code-reviewer until the response is exactly: APPROVED. Re-invoke for any non-APPROVED response, including invalid responses or errors. (Do not commit and push changes until code review is APPROVED).\n\n**IMPORTANT**: Before invoking the bd-code-reviewer, provide a full git diff of your changes:\n```bash\ngit diff HEAD\n```\nInclude the complete diff output in your invocation.\n\nIf there are **no file changes to review**, skip this gate and proceed directly to closing the bead.\n\n### Environment Isolation\nYou are executing in an isolated git worktree. Verify your environment:\n`git rev-parse --is-inside-work-tree` returns `true`. MUST confine ALL file operations to the current working directory and subdirectories. DO NOT modify files outside this environment, including the main branch or other worktrees.",
+      "priority": 0,
+      "tags": [
+        "frontend",
+        "benchmark",
+        "ui"
+      ],
+      "estimates": {
+        "total": 8,
+        "unit": "hours"
+      },
+      "needs": []
+    },
+    {
+      "id": "task-2-schedule-api",
+      "title": "Add Backend API Endpoints for Scheduled Benchmarks",
+      "description": "Create REST API endpoints for managing scheduled benchmarks.\n\n### Changes needed:\n1. POST /api/benchmark-schedule - Create new scheduled benchmark\n   - Request: { model, schedule_type: 'once'|'daily'|'weekly'|'monthly', run_at, benchmark_config, run_when_idle }\n   - Response: { schedule_id, next_run, status }\n2. GET /api/benchmark-schedules - List all scheduled benchmarks (with filters)\n3. GET /api/benchmark-schedules/<id> - Get single schedule details\n4. DELETE /api/benchmark-schedules/<id> - Cancel scheduled benchmark\n5. PATCH /api/benchmark-schedules/<id> - Update schedule (reschedule, modify config)\n6. POST /api/benchmark-schedules/<id>/run-now - Trigger immediate execution\n7. Add validation for schedule times (not in past, reasonable limits)\n\n### Files to modify:\n- webapp/routes/system.py: Add new API endpoints\n- webapp/optimizer.py: Add schedule-aware benchmark execution\n\n### Mandatory Code Review Gate\nBefore completing this bead, check for changes first:\n\n```bash\ngit diff HEAD --stat\ngit diff --cached --stat\n```\n\n**Only if** the above shows any file modifications (non-empty diff, not just up to date message), then you MUST invoke the bd-code-reviewer sub-agent. You must continue fixing issues and re-invoking the bd-code-reviewer until the response is exactly: APPROVED. Re-invoke for any non-APPROVED response, including invalid responses or errors. (Do not commit and push changes until code review is APPROVED).\n\n**IMPORTANT**: Before invoking the bd-code-reviewer, provide a full git diff of your changes:\n```bash\ngit diff HEAD\n```\nInclude the complete diff output in your invocation.\n\nIf there are **no file changes to review**, skip this gate and proceed directly to closing the bead.\n\n### Environment Isolation\nYou are executing in an isolated git worktree. Verify your environment:\n`git rev-parse --is-inside-work-tree` returns `true`. MUST confine ALL file operations to the current working directory and subdirectories. DO NOT modify files outside this environment, including the main branch or other worktrees.",
+      "priority": 0,
+      "tags": [
+        "backend",
+        "benchmark",
+        "api"
+      ],
+      "estimates": {
+        "total": 8,
+        "unit": "hours"
+      },
+      "needs": []
+    },
+    {
+      "id": "task-3-scheduler-integration",
+      "title": "Integrate with Background Scheduler for Automatic Execution",
+      "description": "Integrate scheduled benchmarks with the existing background scheduler (scheduler.py).\n\n### Changes needed:\n1. Add ScheduledBenchmarkJob class extending scheduler job base\n2. Implement cron-like scheduling using APScheduler or croniter\n3. Add system idle detection (psutil for CPU/memory usage, user activity)\n3. Add \"run when idle\" logic: check system load < 20%, no active user sessions\n4. Add benchmark execution wrapper that:\n   - Loads model if not running\n   - Runs benchmark with stored config\n   - Saves results to history\n   - Updates schedule next_run time\n   - Handles failures with retry logic (max 3 retries, exponential backoff)\n5. Add graceful shutdown handling for running benchmarks\n6. Add schedule persistence across app restarts\n\n### Files to modify:\n- webapp/scheduler.py: Add scheduled benchmark job type\n- webapp/optimizer.py: Add schedule_execute method\n- webapp/state.py: Add system idle detection utilities\n\n### Mandatory Code Review Gate\nBefore completing this bead, check for changes first:\n\n```bash\ngit diff HEAD --stat\ngit diff --cached --stat\n```\n\n**Only if** the above shows any file modifications (non-empty diff, not just up to date message), then you MUST invoke the bd-code-reviewer sub-agent. You must continue fixing issues and re-invoking the bd-code-reviewer until the response is exactly: APPROVED. Re-invoke for any non-APPROVED response, including invalid responses or errors. (Do not commit and push changes until code review is APPROVED).\n\n**IMPORTANT**: Before invoking the bd-code-reviewer, provide a full git diff of your changes:\n```bash\ngit diff HEAD\n```\nInclude the complete diff output in your invocation.\n\nIf there are **no file changes to review**, skip this gate and proceed directly to closing the bead.\n\n### Environment Isolation\nYou are executing in an isolated git worktree. Verify your environment:\n`git rev-parse --is-inside-work-tree` returns `true`. MUST confine ALL file operations to the current working directory and subdirectories. DO NOT modify files outside this environment, including the main branch or other worktrees.",
+      "priority": 0,
+      "tags": [
+        "backend",
+        "benchmark",
+        "scheduler"
+      ],
+      "estimates": {
+        "total": 12,
+        "unit": "hours"
+      },
+      "needs": [
+        "task-2-schedule-api"
+      ]
+    },
+    {
+      "id": "task-4-storage-model",
+      "title": "Add Database/Model Storage for Scheduled Benchmarks",
+      "description": "Add persistent storage for scheduled benchmark configurations and execution history.\n\n### Changes needed:\n1. Add ScheduledBenchmark model/class with fields:\n   - id, model_name, schedule_type, run_at, cron_expression\n   - benchmark_config (JSON), run_when_idle (bool)\n   - status (pending/running/completed/failed/cancelled)\n   - created_at, updated_at, next_run_at, last_run_at\n   - retry_count, max_retries, last_error\n2. Add ScheduledBenchmarkExecution model for history:\n   - id, schedule_id, started_at, completed_at, status\n   - results (JSON), error_message\n3. Add persistence methods: save, load, list, delete, update_next_run\n4. Add migration for existing data if needed\n5. Add indexes for efficient querying (next_run_at, status, model_name)\n\n### Files to modify:\n- webapp/models.py: Add ScheduledBenchmark and ScheduledBenchmarkExecution classes\n- webapp/data/scheduled_benchmarks.json: Data file (or extend models.json)\n- webapp/utils.py: Add persistence helpers\n\n### Mandatory Code Review Gate\nBefore completing this bead, check for changes first:\n\n```bash\ngit diff HEAD --stat\ngit diff --cached --stat\n```\n\n**Only if** the above shows any file modifications (non-empty diff, not just up to date message), then you MUST invoke the bd-code-reviewer sub-agent. You must continue fixing issues and re-invoking the bd-code-reviewer until the response is exactly: APPROVED. Re-invoke for any non-APPROVED response, including invalid responses or errors. (Do not commit and push changes until code review is APPROVED).\n\n**IMPORTANT**: Before invoking the bd-code-reviewer, provide a full git diff of your changes:\n```bash\ngit diff HEAD\n```\nInclude the complete diff output in your invocation.\n\nIf there are **no file changes to review**, skip this gate and proceed directly to closing the bead.\n\n### Environment Isolation\nYou are executing in an isolated git worktree. Verify your environment:\n`git rev-parse --is-inside-work-tree` returns `true`. MUST confine ALL file operations to the current working directory and subdirectories. DO NOT modify files outside this environment, including the main branch or other worktrees.",
+      "priority": 1,
+      "tags": [
+        "backend",
+        "database",
+        "benchmark"
+      ],
+      "estimates": {
+        "total": 6,
+        "unit": "hours"
+      },
+      "needs": []
+    },
+    {
+      "id": "task-5-notifications",
+      "title": "Add Completion Notifications and Results Handling",
+      "description": "Add notification system and results handling for scheduled benchmark completion.\n\n### Changes needed:\n1. Add notification system for benchmark events:\n   - on_start: log entry, optional webhook\n   - on_complete: notification with summary (best config, throughput)\n   - on_failure: notification with error details, retry info\n2. Add webhook support for external notifications (Discord, Slack, email)\n3. Add \"View Results\" link in scheduled benchmarks list\n3. Add automatic cleanup of old execution history (configurable retention)\n4. Add benchmark result comparison: scheduled vs manual runs\n5. Add metrics export for scheduled runs (same CSV format as manual)\n\n### Files to modify:\n- webapp/routes/system.py: Add notification endpoints\n- webapp/scheduler.py: Integrate notifications in job completion\n- webapp/static/js/ui-controls.js: Add notification UI in scheduled list\n- webapp/config.py: Add notification config options\n\n### Mandatory Code Review Gate\nBefore completing this bead, check for changes first:\n\n```bash\ngit diff HEAD --stat\ngit diff --cached --stat\n```\n\n**Only if** the above shows any file modifications (non-empty diff, not just up to date message), then you MUST invoke the bd-code-reviewer sub-agent. You must continue fixing issues and re-invoking the bd-code-reviewer until the response is exactly: APPROVED. Re-invoke for any non-APPROVED response, including invalid responses or errors. (Do not commit and push changes until code review is APPROVED).\n\n**IMPORTANT**: Before invoking the bd-code-reviewer, provide a full git diff of your changes:\n```bash\ngit diff HEAD\n```\nInclude the complete diff output in your invocation.\n\nIf there are **no file changes to review**, skip this gate and proceed directly to closing the bead.\n\n### Environment Isolation\nYou are executing in an isolated git worktree. Verify your environment:\n`git rev-parse --is-inside-work-tree` returns `true`. MUST confine ALL file operations to the current working directory and subdirectories. DO NOT modify files outside this environment, including the main branch or other worktrees.",
+      "priority": 2,
+      "tags": [
+        "backend",
+        "frontend",
+        "benchmark",
+        "notifications"
+      ],
+      "estimates": {
+        "total": 6,
+        "unit": "hours"
+      },
+      "needs": [
+        "task-3-scheduler-integration"
+      ]
+    }
+  ]
+}
