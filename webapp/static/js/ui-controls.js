@@ -3533,6 +3533,9 @@ Scheduled Benchmark Details:
       cancelBtn.disabled = true;
       cancelBtn.textContent = "Cancelling...";
       
+      // Abort the main fetch request to stop waiting for optimization response
+      abortController.abort();
+      
       // Signal cancellation to the server
       try {
         const resp = await fetch("/api/benchmark-cancel", {
@@ -3928,6 +3931,9 @@ Scheduled Benchmark Details:
       progressText.textContent = "Cancelling...";
       cancelBtn.disabled = true;
       cancelBtn.textContent = "Cancelling...";
+      
+      // Abort the main fetch request to stop waiting for optimization response
+      abortController.abort();
       
       // Signal cancellation to the server
       try {
