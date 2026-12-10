@@ -1334,7 +1334,7 @@ class BenchmarkOptimizer:
             else:
                 log.info(f"Phase 2: Not running due to time constraints")
             
-            # Final progress update - send cancelled phase if cancelled
+            # Final progress update - send cancelled phase if cancelled, otherwise complete
             if cancelled:
                 _set_benchmark_progress(model_path, {
                     "phase": "cancelled",
@@ -1348,20 +1348,19 @@ class BenchmarkOptimizer:
                 })
                 if progress_callback:
                     progress_callback(len(results), len(config_list), {}, best_result if best_result and best_result.get("success", False) else None)
-            
-            # Final progress update
-            _set_benchmark_progress(model_path, {
-                "phase": "complete",
-                "current_config_index": len(config_list),
-                "total_configs": len(config_list),
-                "current_config": {},
-                "current_result": None,
-                "best_result": best_result if best_result and best_result.get("success", False) else None,
-                "start_time": start_time,
-                "elapsed_sec": time.time() - start_time,
-            })
-            if progress_callback:
-                progress_callback(len(config_list), len(config_list), {}, best_result if best_result and best_result.get("success", False) else None)
+            else:
+                _set_benchmark_progress(model_path, {
+                    "phase": "complete",
+                    "current_config_index": len(config_list),
+                    "total_configs": len(config_list),
+                    "current_config": {},
+                    "current_result": None,
+                    "best_result": best_result if best_result and best_result.get("success", False) else None,
+                    "start_time": start_time,
+                    "elapsed_sec": time.time() - start_time,
+                })
+                if progress_callback:
+                    progress_callback(len(config_list), len(config_list), {}, best_result if best_result and best_result.get("success", False) else None)
             
             result_dict = {
                 "results": results,
@@ -2197,7 +2196,7 @@ class BenchmarkOptimizer:
             else:
                 best_result = None
             
-            # Final progress update - send cancelled phase if cancelled
+            # Final progress update - send cancelled phase if cancelled, otherwise complete
             elapsed = time.time() - start_time
             if cancelled:
                 _set_benchmark_progress(model_path, {
@@ -2212,19 +2211,19 @@ class BenchmarkOptimizer:
                 })
                 if progress_callback:
                     progress_callback(len(all_results), len(run_configs), {}, best_result if best_result else None)
-            
-            _set_benchmark_progress(model_path, {
-                "phase": "complete",
-                "current_config_index": len(run_configs),
-                "total_configs": len(run_configs),
-                "current_config": {},
-                "current_result": None,
-                "best_result": best_result if best_result else None,
-                "start_time": start_time,
-                "elapsed_sec": elapsed,
-            })
-            if progress_callback:
-                progress_callback(len(run_configs), len(run_configs), {}, best_result if best_result else None)
+            else:
+                _set_benchmark_progress(model_path, {
+                    "phase": "complete",
+                    "current_config_index": len(run_configs),
+                    "total_configs": len(run_configs),
+                    "current_config": {},
+                    "current_result": None,
+                    "best_result": best_result if best_result else None,
+                    "start_time": start_time,
+                    "elapsed_sec": elapsed,
+                })
+                if progress_callback:
+                    progress_callback(len(run_configs), len(run_configs), {}, best_result if best_result else None)
             
             # Prepare sweep config for export/reproducibility
             sweep_config = {
