@@ -3671,10 +3671,16 @@ Scheduled Benchmark Details:
         closeProgressStream = connectProgressStream(modelName, ui, (progress) => {
           streamCompleted = true;
           finalProgress = progress;
-          // If cancelled, reset the cancel button text
-          if (progress.phase === "cancelled" && cancelBtn) {
+          // If cancelled or idle (idle comes after cancellation), hide progress UI and reset cancel button
+          if ((progress.phase === "cancelled" || progress.phase === "idle") && cancelBtn) {
             cancelBtn.disabled = false;
             cancelBtn.textContent = "Cancel";
+            // Hide all progress UI elements
+            progressContainer.style.display = "none";
+            progressBarContainer.style.display = "none";
+            if (phaseBadgesEl) phaseBadgesEl.style.display = "none";
+            if (currentConfigEl) currentConfigEl.style.display = "none";
+            if (throughputEl) throughputEl.style.display = "none";
           }
         });
       }
@@ -4095,6 +4101,17 @@ Scheduled Benchmark Details:
       closeProgressStream = connectProgressStream(modelName, ui, (progress) => {
         streamCompleted = true;
         finalProgress = progress;
+        // If cancelled or idle (idle comes after cancellation), hide progress UI and reset cancel button
+        if ((progress.phase === "cancelled" || progress.phase === "idle") && cancelBtn) {
+          cancelBtn.disabled = false;
+          cancelBtn.textContent = "Cancel";
+          // Hide all progress UI elements
+          progressContainer.style.display = "none";
+          progressBarContainer.style.display = "none";
+          if (phaseBadgesEl) phaseBadgesEl.style.display = "none";
+          if (currentConfigEl) currentConfigEl.style.display = "none";
+          if (throughputEl) throughputEl.style.display = "none";
+        }
       });
 
       const resp = await fetchPromise;
