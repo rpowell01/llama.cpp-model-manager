@@ -2141,7 +2141,7 @@ class BenchmarkOptimizer:
                         if optimization_target == 'throughput':
                             best_result = max(successful, key=lambda x: x.get("batched_throughput", 0))
                         elif optimization_target == 'latency':
-                            best_result = min(successful, key=lambda x: x.get("latency_p50", float('inf')))
+                            best_result = min(successful, key=lambda x: x.get("latency_p50") if x.get("latency_p50") is not None else float('inf'))
                         else:
                             best_result = max(successful, key=lambda x: 
                                 (x.get("pp_avg", 0) * x.get("batched_throughput", 0)) ** 0.5 
@@ -2186,7 +2186,7 @@ class BenchmarkOptimizer:
                 if optimization_target == 'throughput':
                     best_result = max(successful, key=lambda x: x.get("batched_throughput", 0))
                 elif optimization_target == 'latency':
-                    best_result = min(successful, key=lambda x: x.get("latency_p50", float('inf')))
+                    best_result = min(successful, key=lambda x: x.get("latency_p50") if x.get("latency_p50") is not None else float('inf'))
                 else:  # balanced
                     best_result = max(successful, key=lambda x: 
                         (x.get("pp_avg", 0) * x.get("batched_throughput", 0)) ** 0.5 
