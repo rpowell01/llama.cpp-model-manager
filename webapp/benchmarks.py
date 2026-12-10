@@ -903,41 +903,47 @@ class BenchmarkRunner:
         # New format (actual llama-bench output):
         if "avg_ns" in data:
             ns_per_token = data["avg_ns"]
-            if ns_per_token > 0:
+            if ns_per_token and ns_per_token > 0:
                 metrics["pp_avg"] = 1_000_000_000 / ns_per_token
         if "avg_ts" in data:
-            metrics["tg_avg"] = data["avg_ts"]
+            avg_ts = data["avg_ts"]
+            if avg_ts is not None:
+                metrics["tg_avg"] = avg_ts
         if "stddev_ns" in data:
-            metrics["pp_std"] = data["stddev_ns"]
+            stddev_ns = data["stddev_ns"]
+            if stddev_ns is not None:
+                metrics["pp_std"] = stddev_ns
         if "stddev_ts" in data:
-            metrics["tg_std"] = data["stddev_ts"]
+            stddev_ts = data["stddev_ts"]
+            if stddev_ts is not None:
+                metrics["tg_std"] = stddev_ts
 
         # Old format (for backward compatibility with tests):
-        if "pp_avg" in data:
+        if "pp_avg" in data and data["pp_avg"] is not None:
             metrics["pp_avg"] = data["pp_avg"]
-        if "tg_avg" in data:
+        if "tg_avg" in data and data["tg_avg"] is not None:
             metrics["tg_avg"] = data["tg_avg"]
-        if "pp_std" in data:
+        if "pp_std" in data and data["pp_std"] is not None:
             metrics["pp_std"] = data["pp_std"]
-        if "tg_std" in data:
+        if "tg_std" in data and data["tg_std"] is not None:
             metrics["tg_std"] = data["tg_std"]
 
         # Latency percentiles (in ms)
         for p in ["p50", "p90", "p99"]:
             key = f"latency_{p}"
-            if key in data:
+            if key in data and data[key] is not None:
                 metrics[key] = data[key]
             ns_key = f"latency_ns_{p}"
-            if ns_key in data:
+            if ns_key in data and data[ns_key] is not None:
                 metrics[key] = data[ns_key] / 1_000_000
 
         # Memory usage
-        if "mem_used_mb" in data:
+        if "mem_used_mb" in data and data["mem_used_mb"] is not None:
             metrics["memory_usage_mb"] = data["mem_used_mb"]
 
         # Additional fields that may be present
         for key in ["n_tokens", "n_batch", "n_ubatch", "n_threads", "n_gpu_layers"]:
-            if key in data:
+            if key in data and data[key] is not None:
                 metrics[key] = data[key]
 
         return metrics
@@ -953,15 +959,15 @@ class BenchmarkRunner:
         metrics = {}
 
         # Format 1: Aggregated JSON with "throughput" and "results" fields (legacy/combined format)
-        if "throughput" in data:
+        if "throughput" in data and data["throughput"] is not None:
             metrics["batch_throughput"] = data["throughput"]  # tokens/sec
-        if "latency_p50" in data:
+        if "latency_p50" in data and data["latency_p50"] is not None:
             metrics["latency_p50"] = data["latency_p50"]
-        if "latency_p90" in data:
+        if "latency_p90" in data and data["latency_p90"] is not None:
             metrics["latency_p90"] = data["latency_p90"]
-        if "latency_p99" in data:
+        if "latency_p99" in data and data["latency_p99"] is not None:
             metrics["latency_p99"] = data["latency_p99"]
-        if "memory_mb" in data:
+        if "memory_mb" in data and data["memory_mb"] is not None:
             metrics["memory_usage_mb"] = data["memory_mb"]
 
         # Per-parallel results if available
@@ -978,19 +984,19 @@ class BenchmarkRunner:
 
         # Additional fields
         for key in ["n_sequences", "n_tokens", "batch_size"]:
-            if key in data:
+            if key in data and data[key] is not None:
                 metrics[key] = data[key]
         
         # Format 2: JSONL single line format (llama-batched-bench actual output)
         # Keys: pp, tg, pl, speed_pp, speed_tg, speed, t_pp, t_tg, t, n_kv, etc.
         if "speed" in data and "pl" in data:
             # This is a single parallel level result
-            metrics["batch_throughput"] = data.get("speed", 0)  # Total speed (all tokens/sec)
-            metrics["pp_avg"] = data.get("speed_pp", 0)        # Prompt processing speed
-            metrics["tg_avg"] = data.get("speed_tg", 0)        # Text generation speed
+            metrics["batch_throughput"] = data.get("speed", 0) or 0  # Total speed (all tokens/sec)
+            metrics["pp_avg"] = data.get("speed_pp", 0) or 0        # Prompt processing speed
+            metrics["tg_avg"] = data.get("speed_tg", 0) or 0        # Text generation speed
             
             # Latency (convert from seconds to ms if needed)
-            if "t_pp" in data:
+            if "t_pp" in data and data["t_pp"] is not None:
                 metrics["latency_p50"] = data["t_pp"] * 1000  # Convert to ms
             if "t_tg" in data:
                 # Approximate generation latency per token
@@ -998,9 +1004,9 @@ class BenchmarkRunner:
             
             # Store parallel level info
             metrics["parallel"] = data.get("pl", 1)
-            metrics["n_prompt"] = data.get("pp", 0)
-            metrics["n_gen"] = data.get("tg", 0)
-            metrics["n_kv"] = data.get("n_kv", 0)
+            metrics["n_prompt"] = data.get("pp", 0) or 0
+            metrics["n_gen"] = data.get("tg", 0) or 0
+            metrics["n_kv"] = data.get("n_kv", 0) or 0
 
         return metrics
 
