@@ -370,59 +370,64 @@ class BenchmarkOptimizer:
         except OSError:
             return None
         
+    def _cache_matches_model(self, cached: Dict[str, Any], model_path: str,
+                             model_hash: Optional[str], model_size: Optional[int]) -> bool:
+        """Match both legacy caches and per-run history metadata to a model."""
+        model_infos = [cached.get("model_info", {})]
+        model_infos.extend(
+            entry.get("model_info", {})
+            for entry in cached.get("history", [])
+            if isinstance(entry, dict)
+        )
+
+        for cached_model_info in model_infos:
+            cached_path = cached_model_info.get("file_path")
+            if cached_path:
+                if os.path.normpath(cached_path) == os.path.normpath(model_path):
+                    return True
+                cached_hash = self._compute_model_content_hash(cached_path)
+                if cached_hash and cached_hash == model_hash:
+                    return True
+
+            # When the old path no longer exists, require the same filename and
+            # rounded size to avoid matching unrelated models of similar size.
+            if model_size and cached_model_info.get("file_size_gb") is not None:
+                same_filename = not cached_path or Path(cached_path).name == Path(model_path).name
+                try:
+                    cached_size_gb = float(cached_model_info["file_size_gb"])
+                    current_size_gb = round(model_size / (1024**3), 2)
+                    if same_filename and round(cached_size_gb, 2) == current_size_gb:
+                        return True
+                except (TypeError, ValueError):
+                    continue
+
+        return False
+
     def _find_cache_by_model_hash(self, model_path: str, current_hw_info: Dict[str, Any], skip_ttl: bool = False) -> Optional[Dict[str, Any]]:
-        """
-        Fallback: scan cache directory for entries matching model content hash.
-        This handles cases where model was moved and cache key changed.
-        """
+        """Find a cache after a model move or cache-key format change."""
         model_hash = self._compute_model_content_hash(model_path)
-        model_size = None
         try:
             model_size = os.path.getsize(model_path)
         except OSError:
-            pass
-            
+            model_size = None
+
         if not model_hash and not model_size:
             return None
-            
-        # Scan cache files for matching model hash or size
+
         for cache_file in self.cache_dir.glob("*.json"):
             try:
                 with open(cache_file, 'r') as f:
                     cached = json.load(f)
-                
-                # Check if this cache has the same model content hash
-                # We need to check the model_info in the cache
-                cached_model_info = cached.get("model_info", {})
-                matched = False
-                
-                # Try content hash first (if cached file exists)
-                if "file_path" in cached_model_info:
-                    cached_hash = self._compute_model_content_hash(cached_model_info["file_path"])
-                    if cached_hash and cached_hash == model_hash:
-                        matched = True
-                
-                # Fallback: match by file size (in bytes)
-                if not matched and model_size and "file_size_gb" in cached_model_info:
-                    cached_size_gb = cached_model_info["file_size_gb"]
-                    cached_size_bytes = int(cached_size_gb * 1024**3)
-                    # Allow difference due to GB rounding (5.24 GB could be 5.24-5.25 GB)
-                    if abs(cached_size_bytes - model_size) < 10*1024*1024:  # Within 10MB
-                        matched = True
-                
-                if matched:
-                    # Found matching cache - validate hardware and return
-                    log.info(f"Found cache by model content hash/size: {cache_file.name}")
-                    # Re-use the existing validation logic by calling _load_from_cache
-                    # with the cache file's key
-                    cache_key = cache_file.stem
-                    return self._load_from_cache(cache_key, current_hw_info, skip_ttl=skip_ttl)
+
+                if self._cache_matches_model(cached, model_path, model_hash, model_size):
+                    log.info(f"Found cache by model metadata: {cache_file.name}")
+                    return self._load_from_cache(cache_file.stem, current_hw_info, skip_ttl=skip_ttl)
             except (json.JSONDecodeError, OSError):
                 continue
-                
+
         return None
-        
-    def _load_from_cache(self, cache_key: str, current_hw_info: Dict[str, Any], 
+
+    def _load_from_cache(self, cache_key: str, current_hw_info: Dict[str, Any],
                           model_path: Optional[str] = None, skip_ttl: bool = False) -> Optional[Dict[str, Any]]:
         """
         Load optimization result from cache if valid.
@@ -674,51 +679,60 @@ class BenchmarkOptimizer:
         return self._load_from_cache(cache_key, hardware_info, model_path, skip_ttl=True)
 
     def _get_benchmark_history_all_targets(self, model_path: str, hardware_info: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-        """
-        Get full benchmark history for a model across all optimization targets.
-        
-        Args:
-            model_path: Path to model file
-            hardware_info: Current hardware information
-            
-        Returns:
-            Dictionary with combined history array or None if not found
-        """
-        targets = ["balanced", "throughput", "latency"]
+        """Get full benchmark history across targets and cache-key formats."""
+        model_hash = self._compute_model_content_hash(model_path)
+        try:
+            model_size = os.path.getsize(model_path)
+        except OSError:
+            model_size = None
+
         all_history = []
         combined_data = None
-        
-        for target in targets:
-            cache_key = self._generate_cache_key(model_path, hardware_info, target)
-            cached = self._load_from_cache(cache_key, hardware_info, model_path, skip_ttl=True)
-            
-            if cached and "history" in cached:
-                # Add optimization_target to each history entry for reference
-                for entry in cached["history"]:
-                    entry["optimization_target"] = target
-                all_history.extend(cached["history"])
-                
-                # Use the first valid cache for metadata
-                if combined_data is None:
-                    combined_data = cached.copy()
-                    combined_data["history"] = []
-        
+        matched_cache_count = 0
+
+        # History caches can have model metadata either at the top level or in
+        # individual history entries. Scan both formats instead of relying only
+        # on a newly generated cache key.
+        for cache_file in self.cache_dir.glob("*.json"):
+            try:
+                with open(cache_file, 'r') as f:
+                    raw_cached = json.load(f)
+            except (json.JSONDecodeError, OSError) as e:
+                log.warning(f"Failed to inspect cache {cache_file}: {e}")
+                continue
+
+            if not self._cache_matches_model(raw_cached, model_path, model_hash, model_size):
+                continue
+
+            cached = self._load_from_cache(cache_file.stem, hardware_info, skip_ttl=True)
+            if not cached or "history" not in cached:
+                continue
+
+            matched_cache_count += 1
+            cache_target = cached.get("optimization_target", "balanced")
+            for entry in cached["history"]:
+                history_entry = entry.copy()
+                history_entry.setdefault("optimization_target", cache_target)
+                all_history.append(history_entry)
+
+            if combined_data is None:
+                combined_data = cached.copy()
+                combined_data["history"] = []
+
         if not all_history:
+            log.info(f"No matching benchmark history for {model_path}")
             return None
-        
-        # Sort by timestamp (oldest first)
+
         all_history.sort(key=lambda x: x.get("timestamp", 0))
-        
         if combined_data is None:
-            # Fallback: create minimal combined data
-            combined_data = {
-                "model_info": {},
-                "hardware_info": hardware_info,
-            }
-        
+            combined_data = {"model_info": {}, "hardware_info": hardware_info}
+
         combined_data["history"] = all_history
         combined_data["history_count"] = len(all_history)
-        log.info(f"Loaded combined benchmark history from {len(targets)} targets: {len(all_history)} total runs")
+        log.info(
+            f"Loaded benchmark history from {matched_cache_count} cache files: "
+            f"{len(all_history)} total runs for {model_path}"
+        )
         return combined_data
 
     def pin_benchmark_run(self, model_path: str, hardware_info: Dict[str, Any],

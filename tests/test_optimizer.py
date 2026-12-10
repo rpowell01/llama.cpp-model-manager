@@ -129,6 +129,39 @@ class TestBenchmarkOptimizer(unittest.TestCase):
         self.assertIn("timestamp", loaded)
         self.assertIn("hardware_info", loaded)
 
+    def test_get_history_matches_nested_model_info(self) -> None:
+        """History lookup finds per-run metadata even after the TTL expires."""
+        cache_dir = self.test_dir / "cache"
+        optimizer = BenchmarkOptimizer(cache_dir=cache_dir)
+        history_entry = {
+            "timestamp": time.time() - 60 * 24 * 3600,
+            "hardware_info": self.hardware_info,
+            "benchmark_results": [{"success": True, "tg_avg": 42.0}],
+            "optimal_settings": {"n_gpu_layers": 20},
+            "optimization_target": "throughput",
+            "model_info": self.model_info,
+        }
+        (cache_dir / "nested.json").write_text(json.dumps({
+            "history": [history_entry],
+            "model_info": {},
+        }))
+        (cache_dir / "other.json").write_text(json.dumps({
+            "history": [dict(history_entry, model_info={
+                "file_path": "/missing/other-model.gguf",
+                "file_size_gb": 99.0,
+            })],
+        }))
+
+        result = optimizer.get_benchmark_history(
+            str(self.model_path), self.hardware_info, optimization_target="all"
+        )
+
+        self.assertIsNotNone(result)
+        self.assertEqual(result["history_count"], 1)
+        self.assertEqual(len(result["history"]), 1)
+        self.assertEqual(result["history"][0]["optimization_target"], "throughput")
+        self.assertEqual(result["benchmark_results"][0]["tg_avg"], 42.0)
+
     def test_generate_config_combinations(self) -> None:
         """Test config combination generation."""
         optimizer = BenchmarkOptimizer()
