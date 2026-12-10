@@ -3803,6 +3803,11 @@ Scheduled Benchmark Details:
             if (useEmpirical) {
               progressText.textContent = "Cancelled";
               detailsEl.textContent = "";
+              // Hide progress container to stop spinner
+              progressContainer.style.display = "none";
+              progressBarContainer.style.display = "none";
+              cancelBtn.disabled = false;
+              cancelBtn.textContent = "Cancel";
             }
           } else {
             if (statusEl) {
@@ -4166,6 +4171,11 @@ Scheduled Benchmark Details:
         }
         progressText.textContent = "Cancelled";
         detailsEl.textContent = "";
+        // Hide progress container to stop spinner
+        progressContainer.style.display = "none";
+        progressBarContainer.style.display = "none";
+        cancelBtn.disabled = false;
+        cancelBtn.textContent = "Cancel";
       } else {
         if (statusEl) {
           statusEl.textContent = `Error: ${err.message}`;
