@@ -301,6 +301,9 @@ class BenchmarkOptimizer:
         incrementally build on shorter runs. But optimization_target IS included
         so different targets (balanced/throughput/latency) have separate caches.
         
+        The model fingerprint is based on file content (first 8KB + size) rather than
+        path, so cache survives model relocation.
+        
         Args:
             model_path: Path to model file
             hardware_info: Hardware information dictionary
@@ -309,12 +312,21 @@ class BenchmarkOptimizer:
         Returns:
             MD5 hash string for cache key
         """
-        # Create a fingerprint of the model file (size + modification time)
+        # Create a fingerprint of the model file based on content hash + size
+        # This makes the cache key independent of file path/location
         try:
             model_stat = os.stat(model_path)
-            model_fingerprint = f"{model_path}:{model_stat.st_size}:{model_stat.st_mtime}"
+            file_size = model_stat.st_size
+            
+            # Hash first 8KB of file (contains GGUF header with model metadata)
+            # This is fast even for large models and uniquely identifies the model
+            content_hash = hashlib.md5()
+            with open(model_path, 'rb') as f:
+                content_hash.update(f.read(8192))
+            content_hash.update(str(file_size).encode())
+            model_fingerprint = content_hash.hexdigest()
         except OSError:
-            # If we can't stat the file, just use the path
+            # If we can't read the file, fall back to path-based fingerprint
             model_fingerprint = model_path
             
         # Create a fingerprint of relevant hardware info
@@ -343,20 +355,94 @@ class BenchmarkOptimizer:
         # Combine model, hardware, and optimization target fingerprints
         combined = f"{model_fingerprint}|{hw_fingerprint}|{opt_fingerprint}"
         return hashlib.md5(combined.encode()).hexdigest()
+    
+    def _compute_model_content_hash(self, model_path: str) -> Optional[str]:
+        """Compute content hash of model file (first 8KB + size)."""
+        try:
+            model_stat = os.stat(model_path)
+            file_size = model_stat.st_size
+            
+            content_hash = hashlib.md5()
+            with open(model_path, 'rb') as f:
+                content_hash.update(f.read(8192))
+            content_hash.update(str(file_size).encode())
+            return content_hash.hexdigest()
+        except OSError:
+            return None
         
-    def _load_from_cache(self, cache_key: str, current_hw_info: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    def _find_cache_by_model_hash(self, model_path: str, current_hw_info: Dict[str, Any], skip_ttl: bool = False) -> Optional[Dict[str, Any]]:
+        """
+        Fallback: scan cache directory for entries matching model content hash.
+        This handles cases where model was moved and cache key changed.
+        """
+        model_hash = self._compute_model_content_hash(model_path)
+        model_size = None
+        try:
+            model_size = os.path.getsize(model_path)
+        except OSError:
+            pass
+            
+        if not model_hash and not model_size:
+            return None
+            
+        # Scan cache files for matching model hash or size
+        for cache_file in self.cache_dir.glob("*.json"):
+            try:
+                with open(cache_file, 'r') as f:
+                    cached = json.load(f)
+                
+                # Check if this cache has the same model content hash
+                # We need to check the model_info in the cache
+                cached_model_info = cached.get("model_info", {})
+                matched = False
+                
+                # Try content hash first (if cached file exists)
+                if "file_path" in cached_model_info:
+                    cached_hash = self._compute_model_content_hash(cached_model_info["file_path"])
+                    if cached_hash and cached_hash == model_hash:
+                        matched = True
+                
+                # Fallback: match by file size (in bytes)
+                if not matched and model_size and "file_size_gb" in cached_model_info:
+                    cached_size_gb = cached_model_info["file_size_gb"]
+                    cached_size_bytes = int(cached_size_gb * 1024**3)
+                    # Allow difference due to GB rounding (5.24 GB could be 5.24-5.25 GB)
+                    if abs(cached_size_bytes - model_size) < 10*1024*1024:  # Within 10MB
+                        matched = True
+                
+                if matched:
+                    # Found matching cache - validate hardware and return
+                    log.info(f"Found cache by model content hash/size: {cache_file.name}")
+                    # Re-use the existing validation logic by calling _load_from_cache
+                    # with the cache file's key
+                    cache_key = cache_file.stem
+                    return self._load_from_cache(cache_key, current_hw_info, skip_ttl=skip_ttl)
+            except (json.JSONDecodeError, OSError):
+                continue
+                
+        return None
+        
+    def _load_from_cache(self, cache_key: str, current_hw_info: Dict[str, Any], 
+                          model_path: Optional[str] = None, skip_ttl: bool = False) -> Optional[Dict[str, Any]]:
         """
         Load optimization result from cache if valid.
         
         Args:
             cache_key: Cache key to lookup
             current_hw_info: Current hardware information to validate against
+            model_path: Optional model path for fallback cache lookup by content hash
+            skip_ttl: If True, skip TTL expiration check (for viewing full history)
             
         Returns:
             Cached result dict or None if not found/expired
         """
         cache_path = self._get_cache_path(cache_key)
         if not cache_path.exists():
+            # Fallback: try to find cache by model content hash if model_path provided
+            if model_path:
+                fallback_result = self._find_cache_by_model_hash(model_path, current_hw_info, skip_ttl=skip_ttl)
+                if fallback_result:
+                    return fallback_result
             return None
              
         try:
@@ -366,18 +452,23 @@ class BenchmarkOptimizer:
             # Check if this is the new history format (has 'history' key)
             if "history" in cached:
                 # New format: return the full cache with history
-                # Filter out expired entries
-                now = time.time()
-                ttl_seconds = BENCHMARK_HISTORY_TTL_DAYS * 24 * 3600
-                valid_history = []
-                for entry in cached.get("history", []):
-                    entry_ts = entry.get("timestamp", 0)
-                    if now - entry_ts <= ttl_seconds:
-                        valid_history.append(entry)
+                # Filter out expired entries (unless skip_ttl is True)
+                if not skip_ttl:
+                    now = time.time()
+                    ttl_seconds = BENCHMARK_HISTORY_TTL_DAYS * 24 * 3600
+                    valid_history = []
+                    for entry in cached.get("history", []):
+                        entry_ts = entry.get("timestamp", 0)
+                        if now - entry_ts <= ttl_seconds:
+                            valid_history.append(entry)
+                    
+                    if not valid_history:
+                        log.info(f"All history entries expired for key {cache_key}")
+                        return None
+                else:
+                    valid_history = cached.get("history", [])
                 
-                if not valid_history:
-                    log.info(f"All history entries expired for key {cache_key}")
-                    return None
+                cached["history"] = valid_history
                 
                 cached["history"] = valid_history
                 
@@ -392,7 +483,10 @@ class BenchmarkOptimizer:
                 ]
                 
                 for attr in key_attrs:
-                    if cached_hw_info.get(attr) != current_hw_info.get(attr):
+                    cached_val = cached_hw_info.get(attr)
+                    current_val = current_hw_info.get(attr)
+                    # Treat None in cache as "unknown" - don't invalidate if cache didn't have this value
+                    if cached_val is not None and cached_val != current_val:
                         hw_changed = True
                         break
                         
@@ -416,7 +510,7 @@ class BenchmarkOptimizer:
             
             # Legacy format (single entry) - convert to new format for compatibility
             timestamp = cached.get("timestamp", 0)
-            if time.time() - timestamp > 30 * 24 * 3600:  # 30 days in seconds
+            if not skip_ttl and time.time() - timestamp > BENCHMARK_HISTORY_TTL_DAYS * 24 * 3600:
                 log.info(f"Cache expired for key {cache_key}")
                 return None
                  
@@ -430,15 +524,34 @@ class BenchmarkOptimizer:
             ]
              
             for attr in key_attrs:
-                if cached_hw_info.get(attr) != current_hw_info.get(attr):
+                cached_val = cached_hw_info.get(attr)
+                current_val = current_hw_info.get(attr)
+                # Treat None in cache as "unknown" - don't invalidate if cache didn't have this value
+                if cached_val is not None and cached_val != current_val:
                     hw_changed = True
                     break
                      
             if hw_changed:
                 log.info(f"Hardware changed, invalidating cache for key {cache_key}")
                 return None
-                 
-            log.info(f"Loaded legacy optimization result from cache: {cache_key}")
+            
+            # Convert legacy format to new history format
+            legacy_entry = {
+                "timestamp": cached.get("timestamp", time.time()),
+                "hardware_info": cached.get("hardware_info", {}),
+                "benchmark_results": cached.get("benchmark_results", []),
+                "optimal_settings": cached.get("optimal_settings", {}),
+                "optimization_target": cached.get("optimization_target", "balanced"),
+                "model_info": cached.get("model_info", {}),
+                "pinned": False,
+                "llama_cpp_version": cached.get("llama_cpp_version"),
+                "gpu_driver_version": cached.get("gpu_driver_version"),
+                "fallback_reason": cached.get("fallback_reason"),
+            }
+            
+            # Return in new format with history array
+            cached = {"history": [legacy_entry]}
+            log.info(f"Loaded legacy optimization result from cache: {cache_key} (converted to history format)")
             return cached
              
         except (json.JSONDecodeError, OSError) as e:
@@ -558,7 +671,7 @@ class BenchmarkOptimizer:
             return self._get_benchmark_history_all_targets(model_path, hardware_info)
         
         cache_key = self._generate_cache_key(model_path, hardware_info, optimization_target)
-        return self._load_from_cache(cache_key, hardware_info)
+        return self._load_from_cache(cache_key, hardware_info, model_path, skip_ttl=True)
 
     def _get_benchmark_history_all_targets(self, model_path: str, hardware_info: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         """
@@ -577,7 +690,7 @@ class BenchmarkOptimizer:
         
         for target in targets:
             cache_key = self._generate_cache_key(model_path, hardware_info, target)
-            cached = self._load_from_cache(cache_key, hardware_info)
+            cached = self._load_from_cache(cache_key, hardware_info, model_path, skip_ttl=True)
             
             if cached and "history" in cached:
                 # Add optimization_target to each history entry for reference
@@ -2801,7 +2914,7 @@ class BenchmarkOptimizer:
             cache_key = self._generate_cache_key(model_path, hardware_info, optimization_target)
           
             # Try to load from cache first
-            cached_result = self._load_from_cache(cache_key, hardware_info)
+            cached_result = self._load_from_cache(cache_key, hardware_info, model_path)
             cached_benchmark_results = []
             if cached_result is not None and cached_result.get("benchmark_results"):
                 cached_benchmark_results = cached_result["benchmark_results"]
@@ -3168,7 +3281,7 @@ class BenchmarkOptimizer:
             cache_key = self._generate_cache_key(model_path, hardware_info, optimization_target)
          
             # Try to load from cache first (but don't return early - we want incremental runs)
-            cached_result = self._load_from_cache(cache_key, hardware_info)
+            cached_result = self._load_from_cache(cache_key, hardware_info, model_path)
             cached_benchmark_results = []
             if cached_result is not None and cached_result.get("benchmark_results"):
                 cached_benchmark_results = cached_result["benchmark_results"]
@@ -3755,7 +3868,7 @@ class BenchmarkOptimizer:
             
             # Load existing cache to preserve historical results and optimal settings
             cache_key = self._generate_cache_key(model_path, hardware_info, "current_config_test")
-            cached_result = self._load_from_cache(cache_key, hardware_info)
+            cached_result = self._load_from_cache(cache_key, hardware_info, model_path)
             
             # Start with existing cached benchmark results (if any)
             if cached_result and cached_result.get("benchmark_results"):
