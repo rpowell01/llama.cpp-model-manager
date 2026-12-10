@@ -1321,8 +1321,8 @@ def api_benchmark_history():
         hardware_info = get_hardware_info()
         optimizer = BenchmarkOptimizer(config.BENCHMARK_CACHE_DIR)
         
-        # Get full history using new method
-        history_data = optimizer.get_benchmark_history(str(model_path), hardware_info)
+        # Get full history across all optimization targets
+        history_data = optimizer.get_benchmark_history(str(model_path), hardware_info, optimization_target="all")
         
         if history_data is None or "history" not in history_data:
             return jsonify({

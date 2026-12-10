@@ -549,13 +549,64 @@ class BenchmarkOptimizer:
         Args:
             model_path: Path to model file
             hardware_info: Current hardware information
-            optimization_target: Optimization target ('balanced', 'throughput', 'latency')
+            optimization_target: Optimization target ('balanced', 'throughput', 'latency', or 'all' to search all)
             
         Returns:
             Dictionary with history array or None if not found
         """
+        if optimization_target == "all":
+            return self._get_benchmark_history_all_targets(model_path, hardware_info)
+        
         cache_key = self._generate_cache_key(model_path, hardware_info, optimization_target)
         return self._load_from_cache(cache_key, hardware_info)
+
+    def _get_benchmark_history_all_targets(self, model_path: str, hardware_info: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """
+        Get full benchmark history for a model across all optimization targets.
+        
+        Args:
+            model_path: Path to model file
+            hardware_info: Current hardware information
+            
+        Returns:
+            Dictionary with combined history array or None if not found
+        """
+        targets = ["balanced", "throughput", "latency"]
+        all_history = []
+        combined_data = None
+        
+        for target in targets:
+            cache_key = self._generate_cache_key(model_path, hardware_info, target)
+            cached = self._load_from_cache(cache_key, hardware_info)
+            
+            if cached and "history" in cached:
+                # Add optimization_target to each history entry for reference
+                for entry in cached["history"]:
+                    entry["optimization_target"] = target
+                all_history.extend(cached["history"])
+                
+                # Use the first valid cache for metadata
+                if combined_data is None:
+                    combined_data = cached.copy()
+                    combined_data["history"] = []
+        
+        if not all_history:
+            return None
+        
+        # Sort by timestamp (oldest first)
+        all_history.sort(key=lambda x: x.get("timestamp", 0))
+        
+        if combined_data is None:
+            # Fallback: create minimal combined data
+            combined_data = {
+                "model_info": {},
+                "hardware_info": hardware_info,
+            }
+        
+        combined_data["history"] = all_history
+        combined_data["history_count"] = len(all_history)
+        log.info(f"Loaded combined benchmark history from {len(targets)} targets: {len(all_history)} total runs")
+        return combined_data
 
     def pin_benchmark_run(self, model_path: str, hardware_info: Dict[str, Any],
                            optimization_target: str, run_index: int, pinned: bool = True) -> bool:
