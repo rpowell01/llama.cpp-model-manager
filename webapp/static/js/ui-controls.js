@@ -3787,6 +3787,17 @@ Scheduled Benchmark Details:
         alert(`Optimization complete! Applied ${updatedCount} settings. Review and click Save to persist.`);
       }
       
+      // Hide progress UI on successful completion
+      if (useEmpirical) {
+        progressContainer.style.display = "none";
+        progressBarContainer.style.display = "none";
+        if (phaseBadgesEl) phaseBadgesEl.style.display = "none";
+        if (currentConfigEl) currentConfigEl.style.display = "none";
+        if (throughputEl) throughputEl.style.display = "none";
+        cancelBtn.disabled = false;
+        cancelBtn.textContent = "Cancel";
+      }
+      
         } catch (err) {
           // Clean up SSE connection on error
           if (closeProgressStream) {
@@ -4158,6 +4169,15 @@ Scheduled Benchmark Details:
       if (viewDetails) {
         showDeepSweepResultsModal(result);
       }
+      
+      // Hide progress UI on successful completion
+      progressContainer.style.display = "none";
+      progressBarContainer.style.display = "none";
+      if (phaseBadgesEl) phaseBadgesEl.style.display = "none";
+      if (currentConfigEl) currentConfigEl.style.display = "none";
+      if (throughputEl) throughputEl.style.display = "none";
+      cancelBtn.disabled = false;
+      cancelBtn.textContent = "Cancel";
 
     } catch (err) {
       // Clean up SSE connection on error
