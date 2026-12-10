@@ -3557,6 +3557,12 @@ Scheduled Benchmark Details:
         }
       } catch (err) {
         log("Error cancelling benchmark: " + err);
+      } finally {
+        // Reset cancel button text
+        if (cancelBtn) {
+          cancelBtn.disabled = false;
+          cancelBtn.textContent = "Cancel";
+        }
       }
     };
 
@@ -3662,6 +3668,11 @@ Scheduled Benchmark Details:
         closeProgressStream = connectProgressStream(modelName, ui, (progress) => {
           streamCompleted = true;
           finalProgress = progress;
+          // If cancelled, reset the cancel button text
+          if (progress.phase === "cancelled" && cancelBtn) {
+            cancelBtn.disabled = false;
+            cancelBtn.textContent = "Cancel";
+          }
         });
       }
 
@@ -3937,6 +3948,12 @@ Scheduled Benchmark Details:
         }
       } catch (err) {
         log("Error cancelling deep sweep: " + err);
+      } finally {
+        // Reset cancel button text
+        if (cancelBtn) {
+          cancelBtn.disabled = false;
+          cancelBtn.textContent = "Cancel";
+        }
       }
     };
 
