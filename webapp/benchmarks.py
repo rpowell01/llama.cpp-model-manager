@@ -523,8 +523,8 @@ class BenchmarkRunner:
                         last_error = "Cancelled by user"
                         break
                     
-                    # Check for timeout
-                    if time.time() - start_wait >= config.timeout_sec:
+                    # Check for timeout (only if timeout_sec is set)
+                    if config.timeout_sec is not None and time.time() - start_wait >= config.timeout_sec:
                         error_msg = f"Benchmark timed out after {config.timeout_sec}s"
                         log.error(f"Repetition {rep + 1}: {error_msg}")
                         last_error = error_msg
