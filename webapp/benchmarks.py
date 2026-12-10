@@ -388,18 +388,39 @@ class BenchmarkRunner:
         Internal method to cancel the currently running benchmark process.
         
         Terminates the active subprocess if one is running.
+        On Windows with shell=True, uses taskkill to terminate the entire process tree.
         """
         if hasattr(self, '_active_process') and self._active_process is not None:
             try:
                 if self._active_process.poll() is None:  # Still running
-                    self._active_process.terminate()
-                    log.info(f"Terminated benchmark process: {self._active_process.pid}")
+                    pid = self._active_process.pid
+                    
+                    # On Windows, use taskkill to terminate entire process tree
+                    if WINDOWS:
+                        import subprocess as sp
+                        log.info(f"Terminating benchmark process tree (PID: {pid})")
+                        try:
+                            # taskkill /T terminates the process and all child processes
+                            sp.run(["taskkill", "/T", "/F", "/PID", str(pid)], 
+                                   capture_output=True, timeout=10)
+                            log.info(f"Terminated benchmark process tree: {pid}")
+                        except sp.TimeoutExpired:
+                            log.warning(f"taskkill timed out for PID: {pid}")
+                        except Exception as e:
+                            log.error(f"taskkill failed for PID {pid}: {e}")
+                            # Fallback to regular terminate
+                            self._active_process.terminate()
+                    else:
+                        self._active_process.terminate()
+                        log.info(f"Terminated benchmark process: {pid}")
+                    
                     try:
                         self._active_process.wait(timeout=5)
                     except subprocess.TimeoutExpired:
-                        self._active_process.kill()
-                        self._active_process.wait()
-                        log.warning("Benchmark process killed (force)")
+                        if not WINDOWS:  # On Windows, taskkill already did force kill
+                            self._active_process.kill()
+                            self._active_process.wait()
+                            log.warning("Benchmark process killed (force)")
             except Exception as e:
                 log.error(f"Failed to cancel process: {e}")
             finally:
@@ -492,16 +513,36 @@ class BenchmarkRunner:
                     shell=use_shell,
                 )
                 
-                # Wait for process or cancellation
-                try:
-                    completed = self._active_process.wait(timeout=config.timeout_sec)
-                except subprocess.TimeoutExpired:
-                    error_msg = f"Benchmark timed out after {config.timeout_sec}s"
-                    log.error(f"Repetition {rep + 1}: {error_msg}")
-                    last_error = error_msg
-                    self._active_process.kill()
-                    self._active_process.wait()
-                    self._cancelled = True
+                # Wait for process or cancellation with periodic checks
+                start_wait = time.time()
+                while True:
+                    # Check for cancellation
+                    if self._cancelled:
+                        log.info(f"Cancellation requested, terminating repetition {rep + 1}")
+                        self._cancel()
+                        last_error = "Cancelled by user"
+                        break
+                    
+                    # Check for timeout
+                    if time.time() - start_wait >= config.timeout_sec:
+                        error_msg = f"Benchmark timed out after {config.timeout_sec}s"
+                        log.error(f"Repetition {rep + 1}: {error_msg}")
+                        last_error = error_msg
+                        self._active_process.kill()
+                        self._active_process.wait()
+                        self._cancelled = True
+                        break
+                    
+                    # Check if process completed
+                    retcode = self._active_process.poll()
+                    if retcode is not None:
+                        completed = True
+                        break
+                    
+                    # Short sleep before next check
+                    time.sleep(0.5)
+                
+                if self._cancelled:
                     continue
                 
                 # Check for cancellation
