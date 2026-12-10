@@ -3649,9 +3649,9 @@ class BenchmarkOptimizer:
                 benchmark_result = {
                     "config": {**filtered_config, "n_prompt": n_prompt},
                     "success": True,
-                    "tg_avg": result.get("tg_avg"),
-                    "pp_avg": result.get("pp_avg"),
-                    "pg_avg": result.get("pg_avg"),
+                    "tg_avg": result.get("tg_avg") or 0,
+                    "pp_avg": result.get("pp_avg") or 0,
+                    "pg_avg": result.get("pg_avg") or 0,
                     "stdout": result.get("stdout", ""),
                     "stderr": result.get("stderr", ""),
                     "duration_sec": result.get("duration_sec", 0),
@@ -3667,7 +3667,7 @@ class BenchmarkOptimizer:
                 best_so_far = None
                 successful = [r for r in all_benchmark_results if r.get("success", False)]
                 if successful:
-                    best_so_far = max(successful, key=lambda x: x.get("tg_avg", 0))
+                    best_so_far = max(successful, key=lambda x: (x.get("tg_avg") or 0))
                 
                 current_config_with_prompt = {**filtered_config, "n_prompt": n_prompt}
                 _set_benchmark_progress(model_path, {
@@ -3688,7 +3688,7 @@ class BenchmarkOptimizer:
             best_so_far = None
             successful = [r for r in all_benchmark_results if r.get("success", False)]
             if successful:
-                best_so_far = max(successful, key=lambda x: x.get("tg_avg", 0))
+                best_so_far = max(successful, key=lambda x: (x.get("tg_avg") or 0))
             
             _set_benchmark_progress(model_path, {
                 "phase": "complete",
