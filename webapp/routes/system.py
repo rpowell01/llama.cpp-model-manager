@@ -1994,7 +1994,16 @@ def api_benchmark_cancel():
                     "cancelled": False,
                     "already_stopped": True
                 })
-            return jsonify({"success": False, "message": f"No running benchmark found for '{model_name}'"}), 404
+            # Benchmark already completed and cleaned up - return success with informative message
+            log.info(f"Benchmark for '{model_name}' already completed and cleaned up")
+            return jsonify({
+                "success": True,
+                "message": f"Benchmark for '{model_name}' has already completed",
+                "completed_configs": 0,
+                "total_configs": 0,
+                "cancelled": False,
+                "already_completed": True
+            })
         
         # Get progress info before cancelling
         progress = _get_benchmark_progress(normalized_path)
