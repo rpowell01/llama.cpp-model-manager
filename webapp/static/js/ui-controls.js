@@ -3708,6 +3708,11 @@ Scheduled Benchmark Details:
         if (useEmpirical) {
           progressText.textContent = `Cancelled (${completed}/${total} completed)`;
           detailsEl.textContent = "Partial results saved. Click 'View Partial Results' to see what was completed.";
+          // Hide progress container to stop spinner
+          progressContainer.style.display = "none";
+          // Reset cancel button
+          cancelBtn.disabled = false;
+          cancelBtn.textContent = "Cancel";
         }
         
         // Unregister Esc key handler
