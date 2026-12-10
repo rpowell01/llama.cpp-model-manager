@@ -3803,9 +3803,12 @@ Scheduled Benchmark Details:
             if (useEmpirical) {
               progressText.textContent = "Cancelled";
               detailsEl.textContent = "";
-              // Hide progress container to stop spinner
+              // Hide progress container and all related UI to stop spinner
               progressContainer.style.display = "none";
               progressBarContainer.style.display = "none";
+              if (phaseBadgesEl) phaseBadgesEl.style.display = "none";
+              if (currentConfigEl) currentConfigEl.style.display = "none";
+              if (throughputEl) throughputEl.style.display = "none";
               cancelBtn.disabled = false;
               cancelBtn.textContent = "Cancel";
             }
@@ -4171,9 +4174,12 @@ Scheduled Benchmark Details:
         }
         progressText.textContent = "Cancelled";
         detailsEl.textContent = "";
-        // Hide progress container to stop spinner
+        // Hide progress container and all related UI to stop spinner
         progressContainer.style.display = "none";
         progressBarContainer.style.display = "none";
+        if (phaseBadgesEl) phaseBadgesEl.style.display = "none";
+        if (currentConfigEl) currentConfigEl.style.display = "none";
+        if (throughputEl) throughputEl.style.display = "none";
         cancelBtn.disabled = false;
         cancelBtn.textContent = "Cancel";
       } else {
