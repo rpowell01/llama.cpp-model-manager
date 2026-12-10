@@ -860,44 +860,19 @@ class BenchmarkOptimizer:
         Args:
             model_path: Path to model file
             hardware_info: Current hardware information
-            optimization_target: Optimization target ('balanced', 'throughput', 'latency', or 'all')
-            run_index: Index of the run in history (0 = oldest). If optimization_target='all',
-                      this is the index in the combined history across all targets.
-
+            optimization_target: Optimization target ('balanced', 'throughput', 'latency', or 'all').
+                                 If 'all', run_index refers to combined history across all targets.
+                                 If specific target, run_index refers to that target's history.
+            run_index: Index of the run in history (0 = oldest)
+            
         Returns:
             True if successful, False otherwise
         """
-        if optimization_target == "all":
-            return self._delete_benchmark_run_all_targets(model_path, hardware_info, run_index)
-
-        cache_key = self._generate_cache_key(model_path, hardware_info, optimization_target)
-        cache_path = self._get_cache_path(cache_key)
-
-        if not cache_path.exists():
-            return False
-
-        try:
-            with open(cache_path, 'r') as f:
-                cached = json.load(f)
-
-            if "history" not in cached or run_index >= len(cached["history"]):
-                return False
-
-            # Prevent deleting pinned runs (user must unpin first)
-            if cached["history"][run_index].get("pinned", False):
-                log.warning(f"Cannot delete pinned run {run_index} for {cache_key}")
-                return False
-
-            del cached["history"][run_index]
-
-            with open(cache_path, 'w') as f:
-                json.dump(cached, f, indent=2)
-
-            log.info(f"Deleted benchmark run {run_index} for {cache_key}")
-            return True
-        except Exception as e:
-            log.error(f"Failed to delete benchmark run: {e}")
-            return False
+        # Always search across all cache files for the model to find the run,
+        # since runs may be stored in cache files with different optimization_target keys
+        # than the one requested. This ensures delete works regardless of which cache
+        # file the run was originally saved to.
+        return self._delete_benchmark_run_all_targets(model_path, hardware_info, run_index)
 
     def _delete_benchmark_run_all_targets(self, model_path: str, hardware_info: Dict[str, Any],
                                            run_index: int) -> bool:
