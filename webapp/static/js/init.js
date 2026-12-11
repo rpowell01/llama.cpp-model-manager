@@ -238,135 +238,39 @@ function initLogSearch() {
   }
 
   function highlightAtIndex(container, term, startIndex) {
-    // Don't clear highlights first - we need the DOM structure intact for TreeWalker
-    // clearHighlight will be called by highlightRange for single-node case
-    
     const termLength = term.length;
     const text = container.textContent;
     
-    console.log('[search] highlightAtIndex:', { term, startIndex, termLength, textLength: text.length });
+    // Simple and reliable: replace the matched text with highlighted version in innerHTML
+    // This avoids all TreeWalker/splitText complexity
     
-    // Find the text node containing the match using TreeWalker
-    const range = document.createRange();
-    range.selectNodeContents(container);
-    const treeWalker = document.createTreeWalker(
-      container,
-      NodeFilter.SHOW_TEXT,
-      null,
-      false
-    );
-
-    let currentNode = treeWalker.nextNode();
-    let offset = 0;
-    let matchFound = false;
-
-    while (currentNode && !matchFound) {
-      const textContent = currentNode.textContent;
-      console.log('[search] checking node:', { offset, textContent: textContent.substring(0, 50), startIndex, nodeLength: textContent.length });
-      if (startIndex >= offset && startIndex < offset + textContent.length) {
-        // The start of the match is in this text node
-        const matchStartInNode = startIndex - offset;
-        let matchEndInNode = Math.min(matchStartInNode + termLength, textContent.length);
-
-        console.log('[search] match in node:', { matchStartInNode, matchEndInNode, termLength });
-
-        // Handle cross-node matches
-        let remainingLength = termLength - (matchEndInNode - matchStartInNode);
-        let nextNode = treeWalker.nextNode();
-        let endNode = currentNode;
-        let endOffset = matchEndInNode;
-
-        while (remainingLength > 0 && nextNode) {
-          const nextContent = nextNode.textContent;
-          const take = Math.min(remainingLength, nextContent.length);
-          endOffset = take;
-          endNode = nextNode;
-          remainingLength -= take;
-          if (remainingLength > 0) {
-            nextNode = treeWalker.nextNode();
-          }
-        }
-
-        console.log('[search] calling highlightRange:', { startNode: currentNode, matchStartInNode, endNode, endOffset, termLength });
-        
-        // Split and highlight the range from currentNode:matchStartInNode to endNode:endOffset
-        highlightRange(currentNode, matchStartInNode, endNode, endOffset, termLength);
-
-        // Scroll to the first highlighted span
-        const firstHighlight = container.querySelector('.log-search-highlight');
-        if (firstHighlight) {
-          firstHighlight.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        }
-        matchFound = true;
-      }
-      offset += textContent.length;
-      currentNode = treeWalker.nextNode();
-    }
+    const textBefore = text.substring(0, startIndex);
+    const matchedText = text.substring(startIndex, startIndex + termLength);
+    const textAfter = text.substring(startIndex + termLength);
     
-    if (!matchFound) {
-      console.warn('[search] match not found in TreeWalker walk');
+    // Escape HTML for the non-matched parts
+    const escapeHtml = (str) => str
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+    
+    const highlightClass = 'log-search-highlight current';
+    
+    // Build new innerHTML with the match highlighted
+    container.innerHTML = escapeHtml(textBefore) + 
+      `<span class="${highlightClass}">${escapeHtml(matchedText)}</span>` + 
+      escapeHtml(textAfter);
+    
+    // Scroll to the highlighted span
+    const firstHighlight = container.querySelector('.log-search-highlight.current');
+    if (firstHighlight) {
+      firstHighlight.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
   }
 
-  function highlightRange(startNode, startOffset, endNode, endOffset, termLength) {
-    console.log('[search] highlightRange:', { startNode: startNode.textContent.substring(0,50), startOffset, endNode: endNode.textContent.substring(0,50), endOffset, termLength, sameNode: startNode === endNode });
-    
-    // Handle single-node match
-    if (startNode === endNode) {
-      console.log('[search] single-node match');
-      const beforeNode = startNode.splitText(startOffset);
-      const matchNode = beforeNode.splitText(endOffset - startOffset);
-      wrapInHighlight(matchNode);
-      return;
-    }
 
-    // Multi-node match
-    console.log('[search] multi-node match');
-    // Split start node - highlight from startOffset to end of node
-    const startBefore = startNode.splitText(startOffset);
-    const startMatch = startBefore.splitText(startNode.textContent.length - startOffset);
-    wrapInHighlight(startMatch);
-
-    // Split end node - highlight from start of node to endOffset
-    const endAfter = endNode.splitText(endOffset);
-    // endNode now contains text up to endOffset (what we want to highlight)
-    wrapInHighlight(endNode);
-
-    // Handle middle nodes (full text nodes between start and end)
-    // Walk from startNode to endNode and highlight all intermediate text nodes
-    const treeWalker = document.createTreeWalker(
-      startNode.parentNode,
-      NodeFilter.SHOW_TEXT,
-      {
-        acceptNode: (node) => {
-          // Accept nodes that are between startNode and endNode (exclusive)
-          const posStart = startNode.compareDocumentPosition(node);
-          const posEnd = endNode.compareDocumentPosition(node);
-          // Node follows startNode AND precedes endNode
-          return (posStart & NodeFilter.DOCUMENT_POSITION_FOLLOWING) &&
-                 (posEnd & NodeFilter.DOCUMENT_POSITION_PRECEDING) &&
-                 node !== startNode && node !== endNode
-                 ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
-        }
-      },
-      false
-    );
-
-    let middleNode = treeWalker.nextNode();
-    while (middleNode) {
-      wrapInHighlight(middleNode);
-      middleNode = treeWalker.nextNode();
-    }
-  }
-
-  function wrapInHighlight(textNode) {
-    if (!textNode || textNode.textContent.length === 0) return;
-    const highlightSpan = document.createElement('span');
-    highlightSpan.className = 'log-search-highlight';
-    // Styles are in CSS now
-    textNode.parentNode.insertBefore(highlightSpan, textNode);
-    highlightSpan.appendChild(textNode);
-  }
 
   function clearHighlight(container) {
     const highlights = container.querySelectorAll('.log-search-highlight');
