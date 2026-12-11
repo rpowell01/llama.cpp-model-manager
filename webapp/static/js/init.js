@@ -238,10 +238,13 @@ function initLogSearch() {
   }
 
   function highlightAtIndex(container, term, startIndex) {
-    clearHighlight(container);
-
+    // Don't clear highlights first - we need the DOM structure intact for TreeWalker
+    // clearHighlight will be called by highlightRange for single-node case
+    
     const termLength = term.length;
     const text = container.textContent;
+    
+    console.log('[search] highlightAtIndex:', { term, startIndex, termLength, textLength: text.length });
     
     // Find the text node containing the match using TreeWalker
     const range = document.createRange();
@@ -259,10 +262,13 @@ function initLogSearch() {
 
     while (currentNode && !matchFound) {
       const textContent = currentNode.textContent;
+      console.log('[search] checking node:', { offset, textContent: textContent.substring(0, 50), startIndex, nodeLength: textContent.length });
       if (startIndex >= offset && startIndex < offset + textContent.length) {
         // The start of the match is in this text node
         const matchStartInNode = startIndex - offset;
         let matchEndInNode = Math.min(matchStartInNode + termLength, textContent.length);
+
+        console.log('[search] match in node:', { matchStartInNode, matchEndInNode, termLength });
 
         // Handle cross-node matches
         let remainingLength = termLength - (matchEndInNode - matchStartInNode);
@@ -281,6 +287,8 @@ function initLogSearch() {
           }
         }
 
+        console.log('[search] calling highlightRange:', { startNode: currentNode, matchStartInNode, endNode, endOffset, termLength });
+        
         // Split and highlight the range from currentNode:matchStartInNode to endNode:endOffset
         highlightRange(currentNode, matchStartInNode, endNode, endOffset, termLength);
 
@@ -294,11 +302,18 @@ function initLogSearch() {
       offset += textContent.length;
       currentNode = treeWalker.nextNode();
     }
+    
+    if (!matchFound) {
+      console.warn('[search] match not found in TreeWalker walk');
+    }
   }
 
   function highlightRange(startNode, startOffset, endNode, endOffset, termLength) {
+    console.log('[search] highlightRange:', { startNode: startNode.textContent.substring(0,50), startOffset, endNode: endNode.textContent.substring(0,50), endOffset, termLength, sameNode: startNode === endNode });
+    
     // Handle single-node match
     if (startNode === endNode) {
+      console.log('[search] single-node match');
       const beforeNode = startNode.splitText(startOffset);
       const matchNode = beforeNode.splitText(endOffset - startOffset);
       wrapInHighlight(matchNode);
@@ -306,6 +321,7 @@ function initLogSearch() {
     }
 
     // Multi-node match
+    console.log('[search] multi-node match');
     // Split start node - highlight from startOffset to end of node
     const startBefore = startNode.splitText(startOffset);
     const startMatch = startBefore.splitText(startNode.textContent.length - startOffset);
