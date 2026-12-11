@@ -382,6 +382,8 @@ function initLogSearch() {
       lastSearchTerm = '';
       updateStatus();
       searchInput.focus();
+      // Scroll to top to show most recent log entry
+      logContent.scrollTop = 0;
     });
   }
 
