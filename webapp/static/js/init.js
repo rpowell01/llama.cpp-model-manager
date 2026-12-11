@@ -18,22 +18,25 @@ document.addEventListener('DOMContentLoaded', function() {
 });
 
 function init() {
-   console.log('Initializing application...');
+  console.log('Initializing application...');
 
-   // Theme switching
-   initTheme();
+  // Theme switching
+  initTheme();
 
-   // Console log panel minimize/restore
-   initLogPanel();
+  // Console log panel minimize/restore
+  initLogPanel();
 
-   // Search input debounce
-   initSearchDebounce();
+  // Console log search
+  initLogSearch();
 
-   // Tile sort order and speculative model visibility
-   initTileControls();
+  // Search input debounce
+  initSearchDebounce();
 
-   // Button event listeners (Refresh, Shutdown, Add Model, panel close)
-   initButtonListeners();
+  // Tile sort order and speculative model visibility
+  initTileControls();
+
+  // Button event listeners (Refresh, Shutdown, Add Model, panel close)
+  initButtonListeners();
 
     // Modal initializations
     initHfModal();
@@ -129,6 +132,274 @@ function initLogPanel() {
     applyState(minimized);
     localStorage.setItem(LOG_MIN_KEY, String(minimized));
   });
+}
+
+// ──────────────────────────────────────────────────────────────
+// Console Log Search
+// ──────────────────────────────────────────────────────────────
+function initLogSearch() {
+  const searchInput = document.getElementById('log-search-input');
+  const prevBtn = document.getElementById('log-search-prev');
+  const nextBtn = document.getElementById('log-search-next');
+  const logContent = document.querySelector('.log-content');
+  const statusEl = document.getElementById('log-search-status');
+  const log = document.getElementById('log');
+
+  if (!searchInput || !prevBtn || !nextBtn || !logContent) {
+    console.warn('Log search elements not found');
+    return;
+  }
+
+  let matches = [];
+  let currentMatchIndex = -1;
+  let lastSearchTerm = '';
+
+  function updateStatus() {
+    if (!statusEl) return;
+    if (matches.length === 0) {
+      statusEl.textContent = '';
+      statusEl.classList.remove('visible');
+    } else {
+      statusEl.textContent = `${currentMatchIndex + 1} of ${matches.length}`;
+      statusEl.classList.add('visible');
+    }
+  }
+
+  // Observer to invalidate search when new logs are added
+  let contentObserver = null;
+
+  function setupContentObserver() {
+    if (contentObserver) contentObserver.disconnect();
+    contentObserver = new MutationObserver(() => {
+      // New logs prepended - invalidate search state
+      matches = [];
+      currentMatchIndex = -1;
+      lastSearchTerm = '';
+      clearHighlight(logContent);
+      updateStatus();
+    });
+    contentObserver.observe(logContent, { childList: true, subtree: true, characterData: true });
+  }
+
+  function findAllOccurrences(term) {
+    matches = [];
+    if (!term) return;
+
+    const text = logContent.textContent;
+    const lowerText = text.toLowerCase();
+    const lowerTerm = term.toLowerCase();
+    let index = 0;
+
+    while ((index = lowerText.indexOf(lowerTerm, index)) !== -1) {
+      matches.push(index);
+      index += lowerTerm.length;
+    }
+  }
+
+  function findOccurrence(direction) {
+    const searchTerm = searchInput.value.trim();
+    if (!searchTerm) return;
+
+    // If searching while minimized, expand the log panel
+    if (log && log.classList.contains('minimized')) {
+      log.classList.remove('minimized');
+      document.body.classList.remove('log-minimized');
+      const toggleBtn = document.getElementById('log-toggle');
+      if (toggleBtn) {
+        toggleBtn.setAttribute('aria-expanded', 'true');
+        toggleBtn.setAttribute('aria-label', 'Minimize console log');
+        toggleBtn.title = 'Minimize console log';
+        toggleBtn.innerHTML = '&#9662;';
+      }
+    }
+
+    // If search term changed, find all occurrences
+    if (searchTerm !== lastSearchTerm) {
+      lastSearchTerm = searchTerm;
+      findAllOccurrences(searchTerm);
+      currentMatchIndex = direction === 'next' ? -1 : matches.length;
+    }
+
+    if (matches.length === 0) {
+      clearHighlight(logContent);
+      updateStatus();
+      return;
+    }
+
+    if (direction === 'next') {
+      currentMatchIndex = (currentMatchIndex + 1) % matches.length;
+    } else {
+      currentMatchIndex = (currentMatchIndex - 1 + matches.length) % matches.length;
+    }
+
+    const index = matches[currentMatchIndex];
+    highlightAtIndex(logContent, searchTerm, index);
+    updateStatus();
+  }
+
+  function highlightAtIndex(container, term, startIndex) {
+    clearHighlight(container);
+
+    const termLength = term.length;
+    const text = container.textContent;
+    
+    // Find the text node containing the match using TreeWalker
+    const range = document.createRange();
+    range.selectNodeContents(container);
+    const treeWalker = document.createTreeWalker(
+      container,
+      NodeFilter.SHOW_TEXT,
+      null,
+      false
+    );
+
+    let currentNode = treeWalker.nextNode();
+    let offset = 0;
+    let matchFound = false;
+
+    while (currentNode && !matchFound) {
+      const textContent = currentNode.textContent;
+      if (startIndex >= offset && startIndex < offset + textContent.length) {
+        // The start of the match is in this text node
+        const matchStartInNode = startIndex - offset;
+        let matchEndInNode = Math.min(matchStartInNode + termLength, textContent.length);
+
+        // Handle cross-node matches
+        let remainingLength = termLength - (matchEndInNode - matchStartInNode);
+        let nextNode = treeWalker.nextNode();
+        let endNode = currentNode;
+        let endOffset = matchEndInNode;
+
+        while (remainingLength > 0 && nextNode) {
+          const nextContent = nextNode.textContent;
+          const take = Math.min(remainingLength, nextContent.length);
+          endOffset = take;
+          endNode = nextNode;
+          remainingLength -= take;
+          if (remainingLength > 0) {
+            nextNode = treeWalker.nextNode();
+          }
+        }
+
+        // Split and highlight the range from currentNode:matchStartInNode to endNode:endOffset
+        highlightRange(currentNode, matchStartInNode, endNode, endOffset, termLength);
+
+        // Scroll to the first highlighted span
+        const firstHighlight = container.querySelector('.log-search-highlight');
+        if (firstHighlight) {
+          firstHighlight.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+        matchFound = true;
+      }
+      offset += textContent.length;
+      currentNode = treeWalker.nextNode();
+    }
+  }
+
+  function highlightRange(startNode, startOffset, endNode, endOffset, termLength) {
+    // Handle single-node match
+    if (startNode === endNode) {
+      const beforeNode = startNode.splitText(startOffset);
+      const matchNode = beforeNode.splitText(endOffset - startOffset);
+      wrapInHighlight(matchNode);
+      return;
+    }
+
+    // Multi-node match
+    // Split start node
+    const startBefore = startNode.splitText(startOffset);
+    const startMatch = startBefore.splitText(termLength - (startNode.textContent.length - startOffset));
+    wrapInHighlight(startMatch);
+
+    // Split end node
+    const endBefore = endNode.splitText(endOffset);
+    wrapInHighlight(endBefore);
+
+    // Handle middle nodes (full text nodes that are fully part of the match)
+    const treeWalker = document.createTreeWalker(
+      document.body,
+      NodeFilter.SHOW_TEXT,
+      {
+        acceptNode: (node) => {
+          return startNode.compareDocumentPosition(node) & NodeFilter.SHOW_TEXT &&
+                 endNode.compareDocumentPosition(node) & NodeFilter.SHOW_TEXT &&
+                 node !== startNode && node !== endNode ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
+        }
+      },
+      false
+    );
+    // Note: Between start and end nodes is complex. For simplicity, we'll just highlight
+    // the start and end fragments. Middle full nodes are less common in log entries.
+  }
+
+  function wrapInHighlight(textNode) {
+    if (!textNode || textNode.textContent.length === 0) return;
+    const highlightSpan = document.createElement('span');
+    highlightSpan.className = 'log-search-highlight';
+    // Styles are in CSS now
+    textNode.parentNode.insertBefore(highlightSpan, textNode);
+    highlightSpan.appendChild(textNode);
+  }
+
+  function clearHighlight(container) {
+    const highlights = container.querySelectorAll('.log-search-highlight');
+    highlights.forEach(h => {
+      const parent = h.parentNode;
+      if (parent) {
+        // Replace highlight span with its text content
+        while (h.firstChild) {
+          parent.insertBefore(h.firstChild, h);
+        }
+        parent.removeChild(h);
+      }
+    });
+    // Normalize to merge adjacent text nodes and prevent fragmentation
+    container.normalize();
+  }
+
+  function setCurrentMatch(index) {
+    if (matches.length === 0) return;
+    
+    // Remove current class from all
+    const highlights = logContent.querySelectorAll('.log-search-highlight');
+    highlights.forEach(h => h.classList.remove('current'));
+    
+    // Add current class to the match at index
+    const currentHighlight = highlights[index];
+    if (currentHighlight) {
+      currentHighlight.classList.add('current');
+      currentHighlight.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }
+
+  searchInput.addEventListener('input', () => {
+    clearHighlight(logContent);
+    matches = [];
+    currentMatchIndex = -1;
+    lastSearchTerm = '';
+    updateStatus();
+  });
+
+  searchInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      findOccurrence(e.shiftKey ? 'previous' : 'next');
+    } else if (e.key === 'Escape') {
+      searchInput.value = '';
+      clearHighlight(logContent);
+      matches = [];
+      currentMatchIndex = -1;
+      lastSearchTerm = '';
+      updateStatus();
+      searchInput.blur();
+    }
+  });
+
+  nextBtn.addEventListener('click', () => findOccurrence('next'));
+  prevBtn.addEventListener('click', () => findOccurrence('previous'));
+
+  // Setup observer for dynamic content
+  setupContentObserver();
 }
 
 // ──────────────────────────────────────────────────────────────

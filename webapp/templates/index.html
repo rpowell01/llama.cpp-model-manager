@@ -198,7 +198,16 @@
        </div>
      </div>
 <div id="log">
-  <div class="log-header"><span class="log-title">Console Log</span><button id="log-toggle" class="log-toggle-btn" type="button" aria-expanded="true" aria-label="Minimize console log" title="Minimize console log">&#9662;</button></div>
+  <div class="log-header">
+    <span class="log-title">Console Log</span>
+    <div class="log-search-controls">
+      <input type="text" id="log-search-input" class="log-search-input" placeholder="Search..." aria-label="Search console log" autocomplete="off">
+      <button id="log-search-prev" class="log-search-btn" type="button" aria-label="Find previous" title="Previous (Shift+Enter)">&#8593;</button>
+      <button id="log-search-next" class="log-search-btn" type="button" aria-label="Find next" title="Next (Enter)">&#8595;</button>
+    </div>
+    <span id="log-search-status" class="log-search-status" aria-live="polite" aria-atomic="true" style="font-size:0.7rem;color:var(--text2);margin-left:auto;display:none;"></span>
+    <button id="log-toggle" class="log-toggle-btn" type="button" aria-expanded="true" aria-label="Minimize console log" title="Minimize console log">&#9662;</button>
+  </div>
   <div class="log-content"></div>
 </div>
   </main>

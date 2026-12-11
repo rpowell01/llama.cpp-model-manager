@@ -74,6 +74,82 @@
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
+  flex-wrap: wrap; /* Allow wrapping on narrow viewports */
+}
+
+/* Search controls in log header */
+.log-search-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex: 1; /* Allow search to grow/shrink */
+  min-width: 200px; /* Minimum before wrapping */
+}
+
+.log-search-input {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--text);
+  padding: 0.3rem 0.5rem;
+  font-size: 0.8rem;
+  width: 100%; /* Fill available space */
+  max-width: 160px; /* Max width before wrapping */
+  min-width: 120px; /* Minimum before wrapping */
+  outline: none;
+}
+
+.log-search-input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.2);
+  outline: none;
+}
+
+.log-search-input::placeholder {
+  color: var(--text2);
+  opacity: 0.6;
+}
+
+.log-search-btn {
+  background: var(--surface2);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--text2);
+  padding: 0.3rem 0.5rem;
+  font-size: 0.8rem;
+  cursor: pointer;
+  line-height: 1;
+  min-width: 28px;
+  text-align: center;
+}
+
+.log-search-btn:hover {
+  background: var(--surface);
+  color: var(--text);
+  border-color: var(--accent);
+}
+
+.log-search-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.log-search-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* Search status - for accessibility */
+.log-search-status {
+  font-size: 0.7rem;
+  color: var(--text2);
+  margin-left: auto;
+  display: none;
+  white-space: nowrap;
+}
+
+.log-search-status.visible {
+  display: inline-block;
 }
 
 .log-toggle-btn {
@@ -125,11 +201,25 @@
 }
 
 /* Enhance log entry styling */
-#log .log-content span {
+#log .log-content > span {
   display: block;
   margin-bottom: 0.1rem;
   line-height: 1.4;
   padding: 0.2rem 0;
+}
+
+/* Search highlight - must be inline to not break log line layout */
+#log .log-content .log-search-highlight {
+  display: inline;
+  background-color: rgba(255, 215, 0, 0.4);
+  border-radius: 2px;
+  padding: 0 2px;
+}
+
+/* Current match highlight - more visible */
+#log .log-content .log-search-highlight.current {
+  background-color: rgba(255, 140, 0, 0.6);
+  box-shadow: 0 0 0 2px rgba(255, 140, 0, 0.4);
 }
 
 /* Highlight slot print_timing lines in the console log */
