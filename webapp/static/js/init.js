@@ -306,30 +306,41 @@ function initLogSearch() {
     }
 
     // Multi-node match
-    // Split start node
+    // Split start node - highlight from startOffset to end of node
     const startBefore = startNode.splitText(startOffset);
-    const startMatch = startBefore.splitText(termLength - (startNode.textContent.length - startOffset));
+    const startMatch = startBefore.splitText(startNode.textContent.length - startOffset);
     wrapInHighlight(startMatch);
 
-    // Split end node
-    const endBefore = endNode.splitText(endOffset);
-    wrapInHighlight(endBefore);
+    // Split end node - highlight from start of node to endOffset
+    const endAfter = endNode.splitText(endOffset);
+    // endNode now contains text up to endOffset (what we want to highlight)
+    wrapInHighlight(endNode);
 
-    // Handle middle nodes (full text nodes that are fully part of the match)
+    // Handle middle nodes (full text nodes between start and end)
+    // Walk from startNode to endNode and highlight all intermediate text nodes
     const treeWalker = document.createTreeWalker(
-      document.body,
+      startNode.parentNode,
       NodeFilter.SHOW_TEXT,
       {
         acceptNode: (node) => {
-          return startNode.compareDocumentPosition(node) & NodeFilter.SHOW_TEXT &&
-                 endNode.compareDocumentPosition(node) & NodeFilter.SHOW_TEXT &&
-                 node !== startNode && node !== endNode ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
+          // Accept nodes that are between startNode and endNode (exclusive)
+          const posStart = startNode.compareDocumentPosition(node);
+          const posEnd = endNode.compareDocumentPosition(node);
+          // Node follows startNode AND precedes endNode
+          return (posStart & NodeFilter.DOCUMENT_POSITION_FOLLOWING) &&
+                 (posEnd & NodeFilter.DOCUMENT_POSITION_PRECEDING) &&
+                 node !== startNode && node !== endNode
+                 ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
         }
       },
       false
     );
-    // Note: Between start and end nodes is complex. For simplicity, we'll just highlight
-    // the start and end fragments. Middle full nodes are less common in log entries.
+
+    let middleNode = treeWalker.nextNode();
+    while (middleNode) {
+      wrapInHighlight(middleNode);
+      middleNode = treeWalker.nextNode();
+    }
   }
 
   function wrapInHighlight(textNode) {
