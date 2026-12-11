@@ -210,8 +210,8 @@
 
 /* Search highlight - must be inline to not break log line layout */
 #log .log-content .log-search-highlight {
-  display: inline;
-  background-color: rgba(255, 215, 0, 0.4);
+  display: inline !important;
+  background-color: rgba(255, 215, 0, 0.4) !important;
   border-radius: 2px;
   padding: 0 2px;
 }
