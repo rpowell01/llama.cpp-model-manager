@@ -30,3 +30,4 @@ logs/*.log
 logs/*.err
 metrics_exports/
 .beads/interactions.jsonl
+models/

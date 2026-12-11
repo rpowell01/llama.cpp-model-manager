@@ -246,8 +246,8 @@ function initLogSearch() {
     try {
       const termLength = term.length;
       const text = container.textContent;
-      const lowerText = text.toLowerCase();
-      const lowerTerm = term.toLowerCase();
+      const lowerText = text.toLocaleLowerCase();
+      const lowerTerm = term.toLocaleLowerCase();
 
       // Find all match indices in the full concatenated text
       const matchIndices = [];
@@ -307,8 +307,8 @@ function initLogSearch() {
 
           // splitText(offset): node keeps text BEFORE offset and returns a
           // new node containing text FROM offset onward.
-          const matchText = info.node.splitText(localStart);        // [localStart, nodeEnd)
-          const afterNode = matchText.splitText(localEnd - localStart); // matchText = the match, afterNode = remainder
+          const matchText = info.node.splitText(localStart);        // matchText = [localStart, nodeEnd)
+          matchText.splitText(localEnd - localStart);               // matchText = exactly the match, discard remainder
 
           // Wrap the MATCH text (matchText) in a highlight span
           const highlightSpan = document.createElement('span');
@@ -345,21 +345,6 @@ function initLogSearch() {
     container.normalize();
   }
 
-  function setCurrentMatch(index) {
-    if (matches.length === 0) return;
-    
-    // Remove current class from all
-    const highlights = logContent.querySelectorAll('.log-search-highlight');
-    highlights.forEach(h => h.classList.remove('current'));
-    
-    // Add current class to the match at index
-    const currentHighlight = highlights[index];
-    if (currentHighlight) {
-      currentHighlight.classList.add('current');
-      currentHighlight.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }
-  }
-
   searchInput.addEventListener('input', () => {
     clearHighlight(logContent);
     matches = [];
@@ -385,6 +370,20 @@ function initLogSearch() {
 
   nextBtn.addEventListener('click', () => findOccurrence('next'));
   prevBtn.addEventListener('click', () => findOccurrence('previous'));
+
+  // Clear button: clears search and returns view to most recent log entry (top)
+  const clearBtn = document.getElementById('log-search-clear');
+  if (clearBtn) {
+    clearBtn.addEventListener('click', () => {
+      searchInput.value = '';
+      clearHighlight(logContent);
+      matches = [];
+      currentMatchIndex = -1;
+      lastSearchTerm = '';
+      updateStatus();
+      searchInput.focus();
+    });
+  }
 
   // Setup observer for dynamic content
   setupContentObserver();
