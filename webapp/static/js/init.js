@@ -238,87 +238,96 @@ function initLogSearch() {
   }
 
   function highlightAtIndex(container, term, startIndex) {
-    const termLength = term.length;
-    const text = container.textContent;
-    const lowerText = text.toLowerCase();
-    const lowerTerm = term.toLowerCase();
-    
-    // Find all match indices in the full text
-    const matchIndices = [];
-    let idx = 0;
-    while ((idx = lowerText.indexOf(lowerTerm, idx)) !== -1) {
-      matchIndices.push(idx);
-      idx += lowerTerm.length;
-    }
-    
-    if (matchIndices.length === 0) return;
-    
-    // Find which match index corresponds to our startIndex
-    let matchIdx = matchIndices.findIndex(m => m === startIndex);
-    if (matchIdx === -1) matchIdx = 0;
-    
-    // Use TreeWalker to traverse text nodes and wrap matches
-    // This preserves the DOM structure while highlighting
-    const walker = document.createTreeWalker(
-      container,
-      NodeFilter.SHOW_TEXT,
-      null,
-      false
-    );
-    
-    let currentOffset = 0;
-    let matchIdxFound = 0;
-    let node = walker.nextNode();
-    
-    while (node) {
-      const nodeText = node.textContent;
-      const nodeStart = currentOffset;
-      const nodeEnd = currentOffset + nodeText.length;
-      
-      // Check which matches fall in this text node
-      let localIdx = 0;
-      while (matchIdxFound < matchIndices.length) {
-        const matchPos = matchIndices[matchIdxFound];
-        if (matchPos >= nodeStart && matchPos < nodeEnd) {
-          // This match is in this text node
-          const localStart = matchPos - nodeStart;
-          const localEnd = localStart + term.length;
-          
-          // Split the text node to isolate the match
-          const beforeNode = node.splitText(localStart);
-          const matchNode = beforeNode.splitText(localEnd - localStart);
-          
-          // Wrap the match in a highlight span
-          const highlightSpan = document.createElement('span');
-          highlightSpan.className = matchIdxFound === matchIdx ? 'log-search-highlight current' : 'log-search-highlight';
-          matchNode.parentNode.insertBefore(highlightSpan, matchNode);
-          highlightSpan.appendChild(matchNode);
-          
-          // Scroll to the target match
-          if (matchIdxFound === matchIdx) {
-            highlightSpan.scrollIntoView({ behavior: 'smooth', block: 'center' });
-          }
-          
-          matchIdxFound++;
-          node = matchNode; // Continue from after the match
-          currentOffset = nodeEnd; // Update offset to end of this node
-        } else if (matchPos < nodeStart) {
-          // Match was in previous node (shouldn't happen with proper indexing)
-          matchIdxFound++;
-        } else {
-          // Match is in a later node
-          break;
-        }
+    // Disconnect observer while highlighting - splitText/insertBefore trigger
+    // childList mutations which would otherwise fire the observer and
+    // immediately clear the highlights we are creating
+    if (contentObserver) contentObserver.disconnect();
+
+    try {
+      const termLength = term.length;
+      const text = container.textContent;
+      const lowerText = text.toLowerCase();
+      const lowerTerm = term.toLowerCase();
+
+      // Find all match indices in the full text
+      const matchIndices = [];
+      let idx = 0;
+      while ((idx = lowerText.indexOf(lowerTerm, idx)) !== -1) {
+        matchIndices.push(idx);
+        idx += lowerTerm.length;
       }
-      
-      currentOffset = nodeEnd;
-      node = walker.nextNode();
-    }
-    
-    // Scroll to the target match if found
-    const targetHighlight = container.querySelector('.log-search-highlight.current');
-    if (targetHighlight) {
-      targetHighlight.scrollIntoView({ behavior: 'smooth', block: 'center' });
+
+      if (matchIndices.length === 0) return;
+
+      // Find which match index corresponds to our startIndex
+      let matchIdx = matchIndices.findIndex(m => m === startIndex);
+      if (matchIdx === -1) matchIdx = 0;
+
+      // Use TreeWalker to traverse text nodes and wrap matches
+      // This preserves the DOM structure while highlighting
+      const walker = document.createTreeWalker(
+        container,
+        NodeFilter.SHOW_TEXT,
+        null,
+        false
+      );
+
+      let currentOffset = 0;
+      let matchIdxFound = 0;
+      let node = walker.nextNode();
+
+      while (node) {
+        const nodeText = node.textContent;
+        const nodeStart = currentOffset;
+        const nodeEnd = currentOffset + nodeText.length;
+
+        // Check which matches fall in this text node
+        while (matchIdxFound < matchIndices.length) {
+          const matchPos = matchIndices[matchIdxFound];
+          if (matchPos >= nodeStart && matchPos < nodeEnd) {
+            // This match is in this text node
+            const localStart = matchPos - nodeStart;
+            const localEnd = localStart + termLength;
+
+            // Split the text node to isolate the match
+            const beforeNode = node.splitText(localStart);
+            const matchNode = beforeNode.splitText(localEnd - localStart);
+
+            // Wrap the match in a highlight span
+            const highlightSpan = document.createElement('span');
+            highlightSpan.className = matchIdxFound === matchIdx ? 'log-search-highlight current' : 'log-search-highlight';
+            matchNode.parentNode.insertBefore(highlightSpan, matchNode);
+            highlightSpan.appendChild(matchNode);
+
+            // Scroll to the target match
+            if (matchIdxFound === matchIdx) {
+              highlightSpan.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }
+
+            matchIdxFound++;
+            node = matchNode; // Continue from after the match
+            currentOffset = nodeEnd; // Update offset to end of this node
+          } else if (matchPos < nodeStart) {
+            // Match was in previous node (shouldn't happen with proper indexing)
+            matchIdxFound++;
+          } else {
+            // Match is in a later node
+            break;
+          }
+        }
+
+        currentOffset = nodeEnd;
+        node = walker.nextNode();
+      }
+
+      // Scroll to the target match if found
+      const targetHighlight = container.querySelector('.log-search-highlight.current');
+      if (targetHighlight) {
+        targetHighlight.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    } finally {
+      // Reconnect the observer after highlighting is complete
+      setupContentObserver();
     }
   }
 
