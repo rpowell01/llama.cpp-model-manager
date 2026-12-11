@@ -249,7 +249,7 @@ function initLogSearch() {
       const lowerText = text.toLowerCase();
       const lowerTerm = term.toLowerCase();
 
-      // Find all match indices in the full text
+      // Find all match indices in the full concatenated text
       const matchIndices = [];
       let idx = 0;
       while ((idx = lowerText.indexOf(lowerTerm, idx)) !== -1) {
@@ -263,67 +263,63 @@ function initLogSearch() {
       let matchIdx = matchIndices.findIndex(m => m === startIndex);
       if (matchIdx === -1) matchIdx = 0;
 
-      // Use TreeWalker to traverse text nodes and wrap matches
-      // This preserves the DOM structure while highlighting
+      // Remove any previous highlights and normalize (merges adjacent text
+      // nodes so the offset map below matches container.textContent exactly)
+      clearHighlight(container);
+
+      // Collect text nodes ONCE with their offsets in the concatenated text.
+      // The TreeWalker enumerates text nodes in document order - the same
+      // order as textContent concatenation.
+      const nodes = [];
       const walker = document.createTreeWalker(
         container,
         NodeFilter.SHOW_TEXT,
         null,
         false
       );
-
       let currentOffset = 0;
-      let matchIdxFound = 0;
-      let node = walker.nextNode();
-
-      while (node) {
-        const nodeText = node.textContent;
-        const nodeStart = currentOffset;
-        const nodeEnd = currentOffset + nodeText.length;
-
-        // Check which matches fall in this text node
-        while (matchIdxFound < matchIndices.length) {
-          const matchPos = matchIndices[matchIdxFound];
-          if (matchPos >= nodeStart && matchPos < nodeEnd) {
-            // This match is in this text node
-            const localStart = matchPos - nodeStart;
-            const localEnd = localStart + termLength;
-
-            // Split the text node to isolate the match
-            const beforeNode = node.splitText(localStart);
-            const matchNode = beforeNode.splitText(localEnd - localStart);
-
-            // Wrap the match in a highlight span
-            const highlightSpan = document.createElement('span');
-            highlightSpan.className = matchIdxFound === matchIdx ? 'log-search-highlight current' : 'log-search-highlight';
-            matchNode.parentNode.insertBefore(highlightSpan, matchNode);
-            highlightSpan.appendChild(matchNode);
-
-            // Scroll to the target match
-            if (matchIdxFound === matchIdx) {
-              highlightSpan.scrollIntoView({ behavior: 'smooth', block: 'center' });
-            }
-
-            matchIdxFound++;
-            node = matchNode; // Continue from after the match
-            currentOffset = nodeEnd; // Update offset to end of this node
-          } else if (matchPos < nodeStart) {
-            // Match was in previous node (shouldn't happen with proper indexing)
-            matchIdxFound++;
-          } else {
-            // Match is in a later node
-            break;
-          }
-        }
-
-        currentOffset = nodeEnd;
-        node = walker.nextNode();
+      let n = walker.nextNode();
+      while (n) {
+        const len = n.textContent.length;
+        nodes.push({ node: n, start: currentOffset, end: currentOffset + len });
+        currentOffset += len;
+        n = walker.nextNode();
       }
 
-      // Scroll to the target match if found
-      const targetHighlight = container.querySelector('.log-search-highlight.current');
-      if (targetHighlight) {
-        targetHighlight.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      // Process matches from LAST to FIRST. splitText only affects the node
+      // being split, so earlier (lower-offset) matches and their node offsets
+      // remain valid.
+      for (let m = matchIndices.length - 1; m >= 0; m--) {
+        const matchPos = matchIndices[m];
+        const matchEnd = matchPos + termLength;
+        const isTarget = (m === matchIdx);
+
+        // Find and process every text node overlapping [matchPos, matchEnd)
+        // (normally one; several only if the match spans a node boundary)
+        for (let i = nodes.length - 1; i >= 0; i--) {
+          const info = nodes[i];
+          if (info.end <= matchPos || info.start >= matchEnd) continue; // no overlap
+
+          const nodeText = info.node.textContent;
+          const localStart = Math.max(0, matchPos - info.start);
+          const localEnd = Math.min(nodeText.length, matchEnd - info.start);
+          if (localEnd <= localStart) continue;
+
+          // splitText(offset): node keeps text BEFORE offset and returns a
+          // new node containing text FROM offset onward.
+          const matchText = info.node.splitText(localStart);        // [localStart, nodeEnd)
+          const afterNode = matchText.splitText(localEnd - localStart); // matchText = the match, afterNode = remainder
+
+          // Wrap the MATCH text (matchText) in a highlight span
+          const highlightSpan = document.createElement('span');
+          highlightSpan.className = isTarget ? 'log-search-highlight current' : 'log-search-highlight';
+          matchText.parentNode.insertBefore(highlightSpan, matchText);
+          highlightSpan.appendChild(matchText);
+
+          if (isTarget) {
+            highlightSpan.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          }
+        }
       }
     } finally {
       // Reconnect the observer after highlighting is complete
