@@ -70,6 +70,38 @@
   font-size: 0.85rem;
   font-weight: 600;
   border-bottom: 1px solid var(--surface2);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.log-toggle-btn {
+  background: none;
+  border: none;
+  color: var(--text2);
+  font-size: 1rem;
+  line-height: 1;
+  padding: 0 0.2rem;
+  cursor: pointer;
+}
+
+.log-toggle-btn:hover {
+  color: var(--text);
+}
+
+/* Minimized state: header-only bar (toggled via JS, persisted in localStorage) */
+#log.minimized {
+  height: auto;
+}
+
+#log.minimized .log-content {
+  display: none;
+}
+
+#log.minimized .log-header {
+  border-bottom: none;
+  border-radius: 6px;
 }
 #log .log-content {
   flex: 1;
@@ -118,6 +150,11 @@
 /* Adjust main content bottom margin when log is visible */
 main {
   margin-bottom: 216px; /* Height of log panel (200px) + bottom offset (1rem = 16px) */
+}
+
+/* When the log panel is minimized, only the header bar remains (~44px + 16px offset) */
+body.log-minimized main {
+  margin-bottom: 60px;
 }
 
 #log b {

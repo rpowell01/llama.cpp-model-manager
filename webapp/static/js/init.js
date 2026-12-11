@@ -23,6 +23,9 @@ function init() {
    // Theme switching
    initTheme();
 
+   // Console log panel minimize/restore
+   initLogPanel();
+
    // Search input debounce
    initSearchDebounce();
 
@@ -92,6 +95,39 @@ function initTheme() {
     const theme = this.value;
     document.documentElement.setAttribute('data-theme', theme);
     localStorage.setItem('theme', theme);
+  });
+}
+
+// ──────────────────────────────────────────────────────────────
+// Console Log Panel Minimize/Restore
+// ──────────────────────────────────────────────────────────────
+function initLogPanel() {
+  const log = document.getElementById('log');
+  const toggleBtn = document.getElementById('log-toggle');
+  if (!log || !toggleBtn) {
+    console.warn('Console log panel or toggle button not found');
+    return;
+  }
+
+  const LOG_MIN_KEY = 'consoleLogMinimized';
+
+  function applyState(minimized) {
+    log.classList.toggle('minimized', minimized);
+    document.body.classList.toggle('log-minimized', minimized);
+    toggleBtn.setAttribute('aria-expanded', String(!minimized));
+    const label = minimized ? 'Restore console log' : 'Minimize console log';
+    toggleBtn.setAttribute('aria-label', label);
+    toggleBtn.title = label;
+    // ▴ when minimized (click to expand), ▾ when expanded (click to minimize)
+    toggleBtn.innerHTML = minimized ? '&#9652;' : '&#9662;';
+  }
+
+  applyState(localStorage.getItem(LOG_MIN_KEY) === 'true');
+
+  toggleBtn.addEventListener('click', function() {
+    const minimized = !log.classList.contains('minimized');
+    applyState(minimized);
+    localStorage.setItem(LOG_MIN_KEY, String(minimized));
   });
 }
 
