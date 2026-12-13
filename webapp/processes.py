@@ -971,7 +971,7 @@ def build_cmd(model: str, port: int | str, meta: dict[str, Any]) -> list[str]:
     """Build the command for starting a model."""
     _validate_local_mode()
     
-    from webapp.config import LLAMA_SERVER_TYPE, LLAMA_SERVER_USES_SERVE, WSL, get_platform_backend_dir, convert_path_for_binary, DEFAULTS
+    from webapp.config import LLAMA_SERVER_TYPE, LLAMA_SERVER_USES_SERVE, WSL, get_platform_backend_dir, convert_path_for_binary, DEFAULTS, _is_windows_absolute_path
     
     # Get model's platform and backend selection (default to "auto" for backward compatibility)
     llama_cpp_platform = meta.get("llama_cpp_platform", "auto")
@@ -1300,7 +1300,7 @@ def build_cmd(model: str, port: int | str, meta: dict[str, Any]) -> list[str]:
     # Chat template file
     chat_template_file = meta.get("chat_template_file", DEFAULTS["chat_template_file"])
     if chat_template_file:
-        cmd += ["--chat-template-file", chat_template_file]
+        cmd += ["--chat-template-file", convert_path_for_binary(Path(chat_template_file), is_windows_binary_for_paths)]
     
     # Multimodal projector parameters
     mmproj = meta.get("mmproj", DEFAULTS["mmproj"])
@@ -1507,6 +1507,9 @@ def build_cmd(model: str, port: int | str, meta: dict[str, Any]) -> list[str]:
     if custom_start_param:
         # Split by whitespace and add each token to the command
         for param in custom_start_param.split():
+            # Convert Windows paths to WSL paths when running Linux binary in WSL
+            if _is_windows_absolute_path(param):
+                param = convert_path_for_binary(Path(param), is_windows_binary_for_paths)
             cmd.append(param)
 
     log.info(f"Build command for {model}: {cmd}")

@@ -759,6 +759,7 @@ def convert_path_for_binary(path: Path, is_windows_binary: bool | None = None) -
     r"""Convert path for the binary being used.
 
     On Linux with Windows binary (WSL), convert /mnt/c/... to C:/...
+    On Linux with Linux binary (WSL), convert C:/... to /mnt/c/...
     Windows APIs accept forward slashes, so we use C:/... format.
 
     This applies to ANY Windows binary (.exe) - llama-server, llama-bench,
@@ -767,6 +768,7 @@ def convert_path_for_binary(path: Path, is_windows_binary: bool | None = None) -
     Args:
         path: The Path object to convert
         is_windows_binary: If True, convert WSL paths to Windows paths.
+                          If False, convert Windows paths to WSL paths.
                           If None, auto-detect from LLAMA_SERVER_TYPE.
 
     Returns:
@@ -786,6 +788,15 @@ def convert_path_for_binary(path: Path, is_windows_binary: bool | None = None) -
             # Use forward slashes - Windows APIs accept this format
             windows_path = drive + ':/' + '/'.join(parts[3:])
             return windows_path
+    elif not is_windows_binary and _is_windows_absolute_path(path_str):
+        # Convert C:/... to /mnt/c/... for Linux binary in WSL
+        drive = path_str[0].lower()
+        rest = path_str[3:].replace('\\', '/')
+        # Ensure leading slash for the rest of the path
+        if rest and not rest.startswith('/'):
+            rest = '/' + rest
+        wsl_path = f"/mnt/{drive}{rest}"
+        return wsl_path
     return path_str
 
 

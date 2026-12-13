@@ -979,6 +979,14 @@ def api_start():
                 data_dir = getattr(model_dict, 'mnemonic_proxy_data_dir', '')
                 slot_dir = getattr(model_dict, 'mnemonic_proxy_slot_dir', '')
                 tokenizer_path = getattr(model_dict, 'mnemonic_proxy_tokenizer_path', '')
+                # Convert path fields for the target platform/backend
+                is_windows_binary_for_paths = WSL and model_platform == "windows"
+                if data_dir:
+                    data_dir = convert_path_for_binary(Path(data_dir), is_windows_binary_for_paths)
+                if slot_dir:
+                    slot_dir = convert_path_for_binary(Path(slot_dir), is_windows_binary_for_paths)
+                if tokenizer_path:
+                    tokenizer_path = convert_path_for_binary(Path(tokenizer_path), is_windows_binary_for_paths)
                 config_override = getattr(model_dict, 'mnemonic_proxy_config_override', {})
                 mcp_enabled = getattr(model_dict, 'mnemonic_proxy_mcp_enabled', False)
                 mcp_port = getattr(model_dict, 'mnemonic_proxy_mcp_port', 8133)
