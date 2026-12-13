@@ -115,6 +115,9 @@ def api_add_model():
         cache_reuse=int(data.get("cache_reuse", DEFAULTS["cache_reuse"])),
         keep=int(data.get("keep", DEFAULTS["keep"])),
         swa_full=bool(data.get("swa_full", DEFAULTS["swa_full"])),
+        # llama.cpp lazy mode and prompt lookup embedding
+        lazy_mode=str(data.get("lazy_mode", DEFAULTS["lazy_mode"])),
+        ple=str(data.get("ple", DEFAULTS["ple"])),
         log_verbosity=int(data.get("log_verbosity", DEFAULTS["log_verbosity"])),
         # Generation / Sampling parameters
         use_generation_params=bool(data.get("use_generation_params", DEFAULTS["use_generation_params"])),
@@ -295,6 +298,9 @@ def api_update_model_meta():
         "cache_reuse": int,
         "keep": int,
         "swa_full": bool,
+        # Memory Management
+        "lazy_mode": str,
+        "ple": str,
         # Network
         "reuse_port": bool,
         # Logging

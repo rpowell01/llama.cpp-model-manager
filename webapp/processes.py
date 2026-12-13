@@ -1144,6 +1144,17 @@ def build_cmd(model: str, port: int | str, meta: dict[str, Any]) -> list[str]:
     else:
         cmd += ["--load-mode", "none"]
     
+    # Memory Management: lazy-mode (lazy loading)
+    lazy_mode = meta.get("lazy_mode", DEFAULTS["lazy_mode"])
+    if lazy_mode and lazy_mode != "auto":
+        cmd += ["--lazy-mode", lazy_mode]
+    
+    # PLE (Per-Layer Embedding) - file path for extra GGUF shards
+    ple = meta.get("ple", DEFAULTS["ple"])
+    if ple:
+        ple_path = convert_path_for_binary(Path(ple), is_windows_binary_for_paths)
+        cmd += ["--ple", ple_path]
+    
     flash = meta.get("flash_attn", DEFAULTS["flash_attn"])
     if flash and flash != "off":
         cmd += ["--flash-attn", flash]

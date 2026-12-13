@@ -242,6 +242,9 @@ DEFAULTS: dict[str, Any] = {
     "log_verbosity": 4,
     "cache_ram": 8192,
     "swa_full": False,
+    # llama.cpp lazy mode and prompt lookup embedding
+    "lazy_mode": "auto",
+    "ple": "",
     # Chat template
     "chat_template_file": "",
     # Multimodal projector parameters

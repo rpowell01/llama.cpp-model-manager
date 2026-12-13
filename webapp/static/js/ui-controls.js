@@ -1265,6 +1265,21 @@ async function renderPanelProperties(data, modelName) {
     addEditable("CPU Affinity", "cpu_affinity", data.cpu_affinity, "text");
     addEditable("CPU Strict Mode", "cpu_strict", data.cpu_strict, "checkbox");
     
+    // Lazy Load Mode dropdown
+    const lazyModeVal = data.lazy_mode == null ? "auto" : data.lazy_mode;
+    let lazyModeSelect = `<select class="meta-input" data-field="lazy_mode">`;
+    ["auto", "on", "off"].forEach((val) => {
+      lazyModeSelect += `<option value="${val}" ${lazyModeVal === val ? "selected" : ""}>${val}</option>`;
+    });
+    lazyModeSelect += `</select>`;
+    html += `<div class="panel-item">
+      <span class="label">Lazy Load Mode</span>
+      <span class="value">${lazyModeSelect}</span>
+    </div>`;
+    
+    // PLE (Per-Layer Embedding) file browser
+    addEditableWithBrowse("PLE (Per-Layer Embedding)", "ple", data.ple || "", "file");
+    
     html += `</div></div>`;
 
   // GPU & Acceleration
@@ -2047,10 +2062,13 @@ content.querySelectorAll('.panel-section h3').forEach(h3 => {
       'no_mmap': false,
       'numa': true,
       'numa_value': 'distribute',
-      'cpu_affinity': 'auto',
-      'cpu_strict': true,
-      
-      // GPU & Acceleration
+       'cpu_affinity': 'auto',
+       'cpu_strict': true,
+       // Memory Management (extended)
+       'lazy_mode': 'auto',
+       'ple': '',
+       
+       // GPU & Acceleration
       'gpu_layers': 99,
       'cpu_moe': false,
       'n_cpu_moe': 0,

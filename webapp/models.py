@@ -237,6 +237,9 @@ class Model:
     cache_reuse: int = 4096
     keep: int = 0
     swa_full: bool = False
+    # llama.cpp lazy mode and prompt lookup embedding
+    lazy_mode: str = "auto"
+    ple: str = ""
     # Logging
     log_verbosity: int = 3
     # Chat template
@@ -374,6 +377,9 @@ class Model:
             cache_reuse=data.get("cache_reuse", 4096),
             keep=data.get("keep", 0),
             swa_full=data.get("swa_full", False),
+    # llama.cpp lazy mode and prompt lookup embedding
+    lazy_mode=data.get("lazy_mode", "auto"),
+            ple=data.get("ple", ""),
             # Logging
             log_verbosity=data.get("log_verbosity", 3),
             # Chat template
@@ -581,6 +587,9 @@ def add_model_entry(
     cache_reuse: int = 32768,
     keep: int = 32768,
     swa_full: bool = False,
+    # llama.cpp lazy mode and prompt lookup embedding
+    lazy_mode: str = "auto",
+    ple: str = "",
     log_verbosity: int = 4,
     # Network
     reuse_port: bool = True,
@@ -714,6 +723,8 @@ def add_model_entry(
             "cache_reuse": cache_reuse,
             "keep": keep,
             "swa_full": swa_full,
+            "lazy_mode": lazy_mode,
+            "ple": ple,
             "log_verbosity": log_verbosity,
             # Network
             "reuse_port": reuse_port,

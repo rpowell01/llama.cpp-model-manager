@@ -42,6 +42,9 @@ def _build_supported_parameters() -> list[str]:
         "temperature",
         "tool_choice",
         "tools",
+        # Memory Management
+        "lazy_mode",
+        "ple",
     ]
 
 

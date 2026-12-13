@@ -509,6 +509,9 @@ def api_start():
             "cache_reuse": getattr(model_dict, 'cache_reuse', 4096),
             "swa_full": getattr(model_dict, 'swa_full', False),
             "keep": getattr(model_dict, 'keep', 0),
+            # Memory Management
+            "lazy_mode": getattr(model_dict, 'lazy_mode', 'auto'),
+            "ple": getattr(model_dict, 'ple', ''),
             # Logging
             "log_verbosity": getattr(model_dict, 'log_verbosity', 3),
             # Chat template

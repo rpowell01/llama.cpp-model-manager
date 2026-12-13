@@ -18,7 +18,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from webapp.benchmarks import BenchmarkRunner, BenchmarkConfig, BenchmarkError
+from webapp.benchmarks import BenchmarkRunner, BenchmarkConfig, BenchmarkError, BenchmarkResult, BinaryNotFoundError
 from webapp.routes.system import compute_optimal_settings, get_hardware_info
 from webapp.config import LLAMA_CLI, WSL, BENCHMARK_HISTORY_MAX_RUNS, BENCHMARK_HISTORY_TTL_DAYS, get_benchmark_binaries
 
@@ -4091,6 +4091,8 @@ class BenchmarkOptimizer:
         model_path: str,
         config: BenchmarkConfig,
         is_batched: bool = False,
+        platform: Optional[str] = None,
+        backend: Optional[str] = None,
     ) -> BenchmarkResult:
         """
         Run a benchmark with cancellation support.
