@@ -185,6 +185,9 @@ DEFAULTS: dict[str, Any] = {
     "cpu_moe": False,  # Keep all Mixture of Experts (MoE) weights in CPU
     "n_cpu_moe": 0,  # Keep MoE weights of first N layers in CPU (when cpu_moe is False)
     "moe_cache_mib": 0,  # GPU cache size in MiB for MoE experts kept in CPU (0 = disabled)
+    "moe_cache_fit": False,  # Enable --moe-cache-fit flag (boolean toggle)
+    "moe_cache_cpu_share": 0,  # CPU share for MoE cache (0 = auto-pick when --moe-cache-fit enabled)
+    "fit": "on",  # Adjust unset arguments to fit in device memory ('on' or 'off', default: 'on') (--fit)
     "cache_type_k": "fp16",  # KV cache type: fp16, q4_0, q8_0
     "cache_type_v": "fp16",  # KV cache type for V
     "numa": True,  # Enable NUMA awareness
@@ -673,41 +676,6 @@ if LLAMA_CLI is None:
         LLAMA_CLI = _find_bench_binary(BASE_DIR, "llama-cli")
 
 PYTHON = sys.executable
-
-
-# ──────────────────────────────────────────────────────────────────────────────
-# Utility functions
-# ──────────────────────────────────────────────────────────────────────────────
-
-def _convert_windows_path_to_wsl(path: Path) -> Path:
-    """
-    Convert a Windows absolute path to a WSL mount path.
-    
-    Args:
-        path: Windows Path (e.g., C:\\Users\\...)
-        
-    Returns:
-        WSL Path (e.g., /mnt/c/Users/...) if conversion applies, otherwise original path
-    """
-    if not WSL:
-        return path
-    
-    path_str = str(path)
-    # Check if it's a Windows absolute path (e.g., C:\..., D:/...)
-    # Windows paths can use backslash or forward slash
-    if len(path_str) >= 3 and path_str[1] == ':' and path_str[2] in ('\\', '/'):
-        drive = path_str[0].lower()
-        # Convert to WSL mount path: /mnt/c/...
-        # path_str[3:] gives us everything after C: (including the separator)
-        # Normalize backslashes to forward slashes
-        rest = path_str[3:].replace('\\', '/')
-        # Ensure leading slash for the rest of the path
-        if rest and not rest.startswith('/'):
-            rest = '/' + rest
-        wsl_path = f"/mnt/{drive}{rest}"
-        return Path(wsl_path)
-    
-    return path
 
 
 def _is_windows_absolute_path(path_str: str) -> bool:

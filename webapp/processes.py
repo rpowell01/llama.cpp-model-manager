@@ -1086,13 +1086,15 @@ def build_cmd(model: str, port: int | str, meta: dict[str, Any]) -> list[str]:
             "--port",
             str(port),
             "--reuse-port" if meta.get("reuse_port", DEFAULTS["reuse_port"]) else "--no-reuse-port",
-            "--threads",
-            str(meta.get("threads", DEFAULTS["threads"])),
-            "--threads-batch",
-            str(meta.get("threads_batch", DEFAULTS["threads_batch"])),
+            "--threads" if meta.get("threads", DEFAULTS["threads"]) != -1 else None,
+            str(meta.get("threads", DEFAULTS["threads"])) if meta.get("threads", DEFAULTS["threads"]) != -1 else None,
+            "--threads-batch" if meta.get("threads_batch", DEFAULTS["threads_batch"]) != -1 else None,
+            str(meta.get("threads_batch", DEFAULTS["threads_batch"])) if meta.get("threads_batch", DEFAULTS["threads_batch"]) != -1 else None,
             "--timeout",
             str(meta.get("timeout", DEFAULTS["timeout"])),
         ]
+        # Filter out None values from conditional parameter addition
+        cmd = [c for c in cmd if c is not None]
     else:
         # Windows llama-server.exe or Linux llama-server (new SYCL version)
         cmd: list[str] = [
@@ -1106,13 +1108,15 @@ def build_cmd(model: str, port: int | str, meta: dict[str, Any]) -> list[str]:
             "--port",
             str(port),
             "--reuse-port" if meta.get("reuse_port", DEFAULTS["reuse_port"]) else "--no-reuse-port",
-            "--threads",
-            str(meta.get("threads", DEFAULTS["threads"])),
-            "--threads-batch",
-            str(meta.get("threads_batch", DEFAULTS["threads_batch"])),
+            "--threads" if meta.get("threads", DEFAULTS["threads"]) != -1 else None,
+            str(meta.get("threads", DEFAULTS["threads"])) if meta.get("threads", DEFAULTS["threads"]) != -1 else None,
+            "--threads-batch" if meta.get("threads_batch", DEFAULTS["threads_batch"]) != -1 else None,
+            str(meta.get("threads_batch", DEFAULTS["threads_batch"])) if meta.get("threads_batch", DEFAULTS["threads_batch"]) != -1 else None,
             "--timeout",
             str(meta.get("timeout", DEFAULTS["timeout"])),
         ]
+        # Filter out None values from conditional parameter addition
+        cmd = [c for c in cmd if c is not None]
     
     # For Linux SYCL, prepend the wrapper script to set up Intel oneAPI environment
     if is_linux_sycl:
@@ -1171,8 +1175,10 @@ def build_cmd(model: str, port: int | str, meta: dict[str, Any]) -> list[str]:
     elif parallel_val:
         cmd += ["--parallel", str(parallel_val)]
     
-    if meta.get("ubatch_size"):
-        cmd += ["--ubatch-size", str(meta["ubatch_size"])]
+    # --ubatch-size: -1 means "auto-pick" (don't add to command line)
+    ubatch_size = meta.get("ubatch_size", DEFAULTS["ubatch_size"])
+    if ubatch_size != -1 and ubatch_size:
+        cmd += ["--ubatch-size", str(ubatch_size)]
     
     # Agent/Tool parameters
     if meta.get("jinja", DEFAULTS["jinja"]):
@@ -1268,7 +1274,22 @@ def build_cmd(model: str, port: int | str, meta: dict[str, Any]) -> list[str]:
     # Only used when n_cpu_moe > 0 or cpu_moe is true
     if moe_cache_mib and moe_cache_mib > 0:
         cmd += ["--moe-cache-mib", str(moe_cache_mib)]
+
+    # --moe-cache-fit: Boolean toggle for MoE cache fit
+    moe_cache_fit = meta.get("moe_cache_fit", DEFAULTS["moe_cache_fit"])
+    if moe_cache_fit:
+        cmd += ["--moe-cache-fit"]
     
+    # --moe-cache-cpu-share: CPU share for MoE cache (-1 means auto-pick)
+    moe_cache_cpu_share = meta.get("moe_cache_cpu_share", DEFAULTS["moe_cache_cpu_share"])
+    if moe_cache_cpu_share != -1:
+        cmd += ["--moe-cache-cpu-share", str(moe_cache_cpu_share)]
+
+    # --fit [on|off]: Adjust unset arguments to fit in device memory
+    fit = meta.get("fit", DEFAULTS["fit"])
+    if fit and fit != "on":  # default is 'on', only add if different
+        cmd += ["--fit", str(fit)]
+
     cache_type_k = meta.get("cache_type_k", DEFAULTS["cache_type_k"])
     if cache_type_k and cache_type_k != "f16":
         cmd += ["--cache-type-k", cache_type_k]
@@ -1305,7 +1326,7 @@ def build_cmd(model: str, port: int | str, meta: dict[str, Any]) -> list[str]:
     # Multimodal projector parameters
     mmproj = meta.get("mmproj", DEFAULTS["mmproj"])
     if mmproj:
-        cmd += ["--mmproj", convert_path_for_binary(mmproj, is_windows_binary_for_paths)]
+        cmd += ["--mmproj", convert_path_for_binary(Path(mmproj), is_windows_binary_for_paths)]
         
         mmproj_auto = meta.get("mmproj_auto", DEFAULTS["mmproj_auto"])
         if mmproj_auto:
@@ -1507,8 +1528,8 @@ def build_cmd(model: str, port: int | str, meta: dict[str, Any]) -> list[str]:
     if custom_start_param:
         # Split by whitespace and add each token to the command
         for param in custom_start_param.split():
-            # Convert Windows paths to WSL paths when running Linux binary in WSL
-            if _is_windows_absolute_path(param):
+            # Convert paths: Windows→WSL for Linux binary, WSL→Windows for Windows binary
+            if _is_windows_absolute_path(param) or param.startswith('/mnt/'):
                 param = convert_path_for_binary(Path(param), is_windows_binary_for_paths)
             cmd.append(param)
 

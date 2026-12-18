@@ -181,6 +181,9 @@ class Model:
     cpu_moe: bool = False
     n_cpu_moe: int = 0
     moe_cache_mib: int = 0
+    moe_cache_fit: bool = False
+    moe_cache_cpu_share: int = 0
+    fit: str = "on"
     cache_type_k: str = "f16"
     cache_type_v: str = "f16"
     numa: bool = True
@@ -321,6 +324,9 @@ class Model:
             cpu_moe=data.get("cpu_moe", False),
             n_cpu_moe=data.get("n_cpu_moe", 0),
             moe_cache_mib=data.get("moe_cache_mib", 0),
+            moe_cache_fit=data.get("moe_cache_fit", False),
+            moe_cache_cpu_share=data.get("moe_cache_cpu_share", 0),
+            fit=data.get("fit", "on"),
             cache_type_k=data.get("cache_type_k", "f16"),
             cache_type_v=data.get("cache_type_v", "f16"),
             numa=data.get("numa", True),
@@ -538,6 +544,8 @@ def add_model_entry(
     cpu_moe: bool = False,
     n_cpu_moe: int = 0,
     moe_cache_mib: int = 0,
+    moe_cache_fit: bool = False,
+    fit: str = "on",
     cache_type_k: str = "f16",
     cache_type_v: str = "f16",
     numa: bool = True,
@@ -674,6 +682,9 @@ def add_model_entry(
             "cpu_moe": cpu_moe,
             "n_cpu_moe": n_cpu_moe,
             "moe_cache_mib": moe_cache_mib,
+            "moe_cache_fit": moe_cache_fit,
+            "moe_cache_cpu_share": moe_cache_cpu_share,
+            "fit": fit,
             "cache_type_k": cache_type_k,
             "cache_type_v": cache_type_v,
             "numa": numa,
@@ -928,6 +939,9 @@ def _apply_defaults_to_models(models: dict[str, dict[str, Any]]) -> None:
         "cpu_moe": DEFAULTS["cpu_moe"],
         "n_cpu_moe": DEFAULTS["n_cpu_moe"],
         "moe_cache_mib": DEFAULTS["moe_cache_mib"],
+        "moe_cache_fit": DEFAULTS["moe_cache_fit"],
+        "moe_cache_cpu_share": DEFAULTS["moe_cache_cpu_share"],
+        "fit": DEFAULTS["fit"],
         "cache_type_k": DEFAULTS["cache_type_k"],
         "cache_type_v": DEFAULTS["cache_type_v"],
         "numa": DEFAULTS["numa"],
@@ -1081,6 +1095,8 @@ def scan_models_directory() -> dict[str, dict[str, Any]]:
                 "grp_attn_n": DEFAULTS["grp_attn_n"],
                 # MoE CPU offloading
                 "moe_cache_mib": DEFAULTS["moe_cache_mib"],
+                "moe_cache_fit": DEFAULTS["moe_cache_fit"],
+                "fit": DEFAULTS["fit"],
                 # Multimodal projector defaults
                 "mmproj": DEFAULTS["mmproj"],
                 "mmproj_auto": DEFAULTS["mmproj_auto"],

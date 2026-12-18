@@ -1293,6 +1293,7 @@ async function renderPanelProperties(data, modelName) {
     const cpuMoe = data.cpu_moe ?? false;
     const nCpuMoe = data.n_cpu_moe ?? 0;
     const moeCacheMib = data.moe_cache_mib ?? 0;
+    const moeCacheCpuShare = data.moe_cache_cpu_share ?? 0;
     html += `<div class="panel-item">
       <span class="label">CPU MoE (all layers)</span>
       <span class="value">
@@ -1308,9 +1309,40 @@ async function renderPanelProperties(data, modelName) {
     html += `<div class="panel-item" id="moe-cache-mib-row" style="${(!cpuMoe && nCpuMoe === 0) ? 'display:none;' : ''}">
       <span class="label">MoE Cache (MiB)</span>
       <span class="value">
-        <input type="number" class="meta-input" data-field="moe_cache_mib" value="${he(String(moeCacheMib))}" step="1" min="0" placeholder="0 = disabled">
+        <input type="number" class="meta-input" data-field="moe_cache_mib" value="${he(String(moeCacheMib))}" step="1" min="-1" placeholder="-1 = auto-pick">
+        <small class="tooltip" title="Set to -1 to let --moe-cache-fit auto-pick this value. When --moe-cache-fit is enabled, this parameter is ignored if set to -1.">?</small>
       </span>
     </div>`;
+
+    html += `<div class="panel-item" id="moe-cache-cpu-share-row" style="${(!cpuMoe && nCpuMoe === 0) ? 'display:none;' : ''}">
+      <span class="label">MoE Cache CPU Share</span>
+      <span class="value">
+        <input type="number" class="meta-input" data-field="moe_cache_cpu_share" value="${he(String(moeCacheCpuShare))}" step="1" min="-1" placeholder="-1 = auto-pick">
+        <small class="tooltip" title="Set to -1 to let --moe-cache-fit auto-pick this value. When --moe-cache-fit is enabled, this parameter stays at 0 unless explicitly given.">?</small>
+      </span>
+    </div>`;
+
+    // --moe-cache-fit: boolean toggle
+    const moeCacheFit = data.moe_cache_fit ?? false;
+    html += `<div class="panel-item" id="moe-cache-fit-row">
+      <span class="label">MoE Cache Fit (--moe-cache-fit)</span>
+      <span class="value">
+        <input type="checkbox" class="meta-input" data-field="moe_cache_fit" ${moeCacheFit ? 'checked' : ''}>
+      </span>
+    </div>`;
+
+    // --fit: on/off toggle
+    const fit = data.fit ?? "on";
+    html += `<div class="panel-item" id="fit-row">
+      <span class="label">Fit (adjust to fit device memory)</span>
+      <span class="value">
+        <select class="meta-input" data-field="fit">
+          <option value="on" ${fit === "on" ? "selected" : ""}>on</option>
+          <option value="off" ${fit === "off" ? "selected" : ""}>off</option>
+        </select>
+      </span>
+    </div>`;
+
     
     // Flash Attn dropdown
     const flashVal = data.flash_attn == null ? "off" : data.flash_attn;
@@ -2073,6 +2105,9 @@ content.querySelectorAll('.panel-section h3').forEach(h3 => {
       'cpu_moe': false,
       'n_cpu_moe': 0,
       'moe_cache_mib': 0,
+'moe_cache_fit': false,
+'moe_cache_cpu_share': 0,
+'fit': 'on',
       'flash_attn': 'on',
       
       // KV Cache
@@ -2245,7 +2280,8 @@ content.querySelectorAll('.panel-section h3').forEach(h3 => {
   const cpuMoeCheckbox = content.querySelector('.meta-input[data-field="cpu_moe"]');
   const nCpuMoeRow = content.querySelector('#n-cpu-moe-row');
   const moeCacheMibRow = content.querySelector('#moe-cache-mib-row');
-  if (cpuMoeCheckbox && nCpuMoeRow && moeCacheMibRow) {
+  const moeCacheCpuShareRow = content.querySelector('#moe-cache-cpu-share-row');
+  if (cpuMoeCheckbox && nCpuMoeRow && moeCacheMibRow && moeCacheCpuShareRow) {
     const toggleCpuMoe = () => {
       const cpuMoeChecked = cpuMoeCheckbox.checked;
       const nCpuMoeInput = content.querySelector('.meta-input[data-field="n_cpu_moe"]');
@@ -2254,6 +2290,7 @@ content.querySelectorAll('.panel-section h3').forEach(h3 => {
       const showMoeCache = cpuMoeChecked || nCpuMoeVal > 0; // Show moe_cache_mib when cpu_moe is TRUE or n_cpu_moe > 0
       nCpuMoeRow.style.display = showNcpuMoe ? '' : 'none';
       moeCacheMibRow.style.display = showMoeCache ? '' : 'none';
+      moeCacheCpuShareRow.style.display = showMoeCache ? '' : 'none';
     };
     cpuMoeCheckbox.addEventListener('change', toggleCpuMoe);
     // Also listen for changes to n_cpu_moe to update moe_cache_mib visibility
