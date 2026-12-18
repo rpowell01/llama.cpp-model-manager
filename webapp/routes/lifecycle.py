@@ -466,6 +466,7 @@ def api_start():
             "moe_cache_mib": getattr(model_dict, 'moe_cache_mib', 0),
             "moe_cache_fit": getattr(model_dict, 'moe_cache_fit', False),
             "fit": getattr(model_dict, 'fit', 'on'),
+            "fit_target": getattr(model_dict, 'fit_target', '1024'),
             "cache_type_k": getattr(model_dict, 'cache_type_k', 'fp16'),
             "cache_type_v": getattr(model_dict, 'cache_type_v', 'fp16'),
             "numa": getattr(model_dict, 'numa', True),

@@ -1282,6 +1282,10 @@ def build_cmd(model: str, port: int | str, meta: dict[str, Any]) -> list[str]:
     if fit and fit != "on":  # default is 'on', only add if different
         cmd += ["--fit", str(fit)]
 
+    fit_target = meta.get("fit_target", DEFAULTS["fit_target"])
+    if fit_target and fit_target != "1024":  # default is 1024, only add if different
+        cmd += ["--fit-target", str(fit_target)]
+
     cache_type_k = meta.get("cache_type_k", DEFAULTS["cache_type_k"])
     if cache_type_k and cache_type_k != "f16":
         cmd += ["--cache-type-k", cache_type_k]

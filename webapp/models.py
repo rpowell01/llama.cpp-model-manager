@@ -185,6 +185,7 @@ class Model:
     moe_cache_fit: bool = False
     moe_cache_cpu_share: int = 0
     fit: str = "on"
+    fit_target: str = "1024"
     cache_type_k: str = "f16"
     cache_type_v: str = "f16"
     numa: bool = True
@@ -329,6 +330,7 @@ class Model:
             moe_cache_fit=data.get("moe_cache_fit", False),
             moe_cache_cpu_share=data.get("moe_cache_cpu_share", 0),
             fit=data.get("fit", "on"),
+            fit_target=data.get("fit_target", "1024"),
             cache_type_k=data.get("cache_type_k", "f16"),
             cache_type_v=data.get("cache_type_v", "f16"),
             numa=data.get("numa", True),
@@ -549,6 +551,7 @@ def add_model_entry(
     moe_cache_mib: int = 0,
     moe_cache_fit: bool = False,
     fit: str = "on",
+    fit_target: str = "1024",
     cache_type_k: str = "f16",
     cache_type_v: str = "f16",
     numa: bool = True,
@@ -947,6 +950,7 @@ def _apply_defaults_to_models(models: dict[str, dict[str, Any]]) -> None:
         "moe_cache_fit": DEFAULTS["moe_cache_fit"],
         "moe_cache_cpu_share": DEFAULTS["moe_cache_cpu_share"],
         "fit": DEFAULTS["fit"],
+        "fit_target": DEFAULTS["fit_target"],
         "cache_type_k": DEFAULTS["cache_type_k"],
         "cache_type_v": DEFAULTS["cache_type_v"],
         "numa": DEFAULTS["numa"],
@@ -1103,6 +1107,7 @@ def scan_models_directory() -> dict[str, dict[str, Any]]:
                 "moe_cache_mib": DEFAULTS["moe_cache_mib"],
                 "moe_cache_fit": DEFAULTS["moe_cache_fit"],
                 "fit": DEFAULTS["fit"],
+                "fit_target": DEFAULTS["fit_target"],
                 # Multimodal projector defaults
                 "mmproj": DEFAULTS["mmproj"],
                 "mmproj_auto": DEFAULTS["mmproj_auto"],

@@ -116,6 +116,7 @@ def api_download():
                 "load_mode": DEFAULTS["load_mode"],
                 "parallel": DEFAULTS["parallel"],
                 "ubatch_size": DEFAULTS["ubatch_size"],
+                "fit_target": DEFAULTS["fit_target"],
             }
 
             models[new_model_name] = new_meta

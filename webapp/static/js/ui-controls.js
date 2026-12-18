@@ -1218,8 +1218,8 @@ async function renderPanelProperties(data, modelName) {
     <h3>Performance & Threading</h3>
     <div class="panel-grid">`;
     
-    addEditable("Threads", "threads", data.threads, "number", 1, 0);
-    addEditable("Threads Batch", "threads_batch", data.threads_batch, "number", 1, 0);
+    addEditable("Threads", "threads", data.threads, "number", 1, 0, undefined, undefined, "Set to -1 to let llama.cpp auto-assign the optimal number of threads based on hardware.");
+    addEditable("Threads Batch", "threads_batch", data.threads_batch, "number", 1, 0, undefined, undefined, "Set to -1 to let llama.cpp auto-assign the optimal batch thread count based on hardware.");
     addEditable("Timeout", "timeout", data.timeout, "number", 1, 0);
     
     // Parallel dropdown with "auto" option
@@ -1236,7 +1236,7 @@ async function renderPanelProperties(data, modelName) {
       <span class="value">${parallelSelect}</span>
     </div>`;
     
-    addEditable("UBatch Size", "ubatch_size", data.ubatch_size, "number", 1, 1);
+    addEditable("UBatch Size", "ubatch_size", data.ubatch_size, "number", 1, 1, undefined, undefined, "Set to -1 to let llama.cpp auto-assign the optimal ubatch size based on available memory.");
     addEditable("Batch Size", "batch_size", data.batch_size, "number", 1, 1);
     
     html += `</div></div>`;
@@ -1317,25 +1317,23 @@ async function renderPanelProperties(data, modelName) {
       </span>
     </div>`;
     html += `<div class="panel-item" id="moe-cache-mib-row" style="${(!cpuMoe && nCpuMoe === 0) ? 'display:none;' : ''}">
-      <span class="label">MoE Cache (MiB)</span>
+      <span class="label" title="Set to -1 to let --moe-cache-fit auto-pick this value. When --moe-cache-fit is enabled, this parameter is ignored if set to -1.">MoE Cache (MiB)</span>
       <span class="value">
         <input type="number" class="meta-input" data-field="moe_cache_mib" value="${he(String(moeCacheMib))}" step="1" min="-1" placeholder="-1 = auto-pick">
-        <small class="tooltip" title="Set to -1 to let --moe-cache-fit auto-pick this value. When --moe-cache-fit is enabled, this parameter is ignored if set to -1.">?</small>
       </span>
     </div>`;
 
     html += `<div class="panel-item" id="moe-cache-cpu-share-row" style="${(!cpuMoe && nCpuMoe === 0) ? 'display:none;' : ''}">
-      <span class="label">MoE Cache CPU Share</span>
+      <span class="label" title="Set to -1 to let --moe-cache-fit auto-pick this value. When --moe-cache-fit is enabled, this parameter stays at 0 unless explicitly given.">MoE Cache CPU Share</span>
       <span class="value">
         <input type="number" class="meta-input" data-field="moe_cache_cpu_share" value="${he(String(moeCacheCpuShare))}" step="1" min="-1" placeholder="-1 = auto-pick">
-        <small class="tooltip" title="Set to -1 to let --moe-cache-fit auto-pick this value. When --moe-cache-fit is enabled, this parameter stays at 0 unless explicitly given.">?</small>
       </span>
     </div>`;
 
     // --moe-cache-fit: boolean toggle
     const moeCacheFit = data.moe_cache_fit ?? false;
     html += `<div class="panel-item" id="moe-cache-fit-row">
-      <span class="label">MoE Cache Fit (--moe-cache-fit)</span>
+      <span class="label" title="Enable auto-fitting of MoE cache parameters. When enabled, --moe-cache-fit will automatically assign values for MoE Cache (MiB) and MoE Cache CPU Share based on available resources.">MoE Cache Fit (--moe-cache-fit)</span>
       <span class="value">
         <input type="checkbox" class="meta-input" data-field="moe_cache_fit" ${moeCacheFit ? 'checked' : ''}>
       </span>
@@ -1350,6 +1348,15 @@ async function renderPanelProperties(data, modelName) {
           <option value="on" ${fit === "on" ? "selected" : ""}>on</option>
           <option value="off" ${fit === "off" ? "selected" : ""}>off</option>
         </select>
+      </span>
+    </div>`;
+
+    // Fit Target input
+    const fitTargetVal = data.fit_target == null ? "1024" : data.fit_target;
+    html += `<div class="panel-item">
+      <span class="label" title="Target margin per device for --fit. Comma-separated values for multi-device (e.g., 1024,2048). Default: 1024 MiB.">Fit Target (MiB)</span>
+      <span class="value">
+        <input type="text" class="meta-input" data-field="fit_target" value="${fitTargetVal}">
       </span>
     </div>`;
 
@@ -2117,6 +2124,7 @@ content.querySelectorAll('.panel-section h3').forEach(h3 => {
 'moe_cache_fit': false,
 'moe_cache_cpu_share': 0,
 'fit': 'on',
+'fit_target': '1024',
       'flash_attn': 'on',
       
       // KV Cache

@@ -189,6 +189,7 @@ DEFAULTS: dict[str, Any] = {
     "moe_cache_fit": False,  # Enable --moe-cache-fit flag (boolean toggle)
     "moe_cache_cpu_share": 0,  # CPU share for MoE cache (0 = auto-pick when --moe-cache-fit enabled)
     "fit": "on",  # Adjust unset arguments to fit in device memory ('on' or 'off', default: 'on') (--fit)
+    "fit_target": "1024",  # Target margin per device for --fit (MiB, comma-separated for multi-device) (--fit-target)
     "cache_type_k": "fp16",  # KV cache type: fp16, q4_0, q8_0
     "cache_type_v": "fp16",  # KV cache type for V
     "numa": True,  # Enable NUMA awareness
