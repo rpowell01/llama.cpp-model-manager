@@ -67,6 +67,7 @@ def api_add_model():
         mlock=bool(data.get("mlock", DEFAULTS["mlock"])),
         flash_attn=str(data.get("flash_attn", DEFAULTS["flash_attn"])),
         no_mmap=bool(data.get("no_mmap", DEFAULTS["no_mmap"])),
+        load_mode=str(data.get("load_mode", DEFAULTS["load_mode"])),
         parallel=str(data.get("parallel", DEFAULTS["parallel"])),
         ubatch_size=int(data.get("ubatch_size", DEFAULTS["ubatch_size"])),
         # Agent/Tool parameters
@@ -233,6 +234,7 @@ def api_update_model_meta():
         "mlock": bool,
         "flash_attn": str,
         "no_mmap": bool,
+        "load_mode": str,
         "parallel": str,
         "ubatch_size": int,
         # Agent/Tool parameters

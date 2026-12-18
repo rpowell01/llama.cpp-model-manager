@@ -690,14 +690,12 @@ def compute_optimal_settings(hardware_info, model_info=None):
             settings["gpu_layers"] = 0
         
         settings["flash_attn"] = "auto"
-        settings["no_mmap"] = False
-        settings["mlock"] = True
+        settings["load_mode"] = "mmap+mlock"
     else:
         # CPU-only mode
         settings["gpu_layers"] = 0
         settings["flash_attn"] = "off"
-        settings["no_mmap"] = True
-        settings["mlock"] = True
+        settings["load_mode"] = "mmap+mlock"
     
     # Parallel processing
     if model_ctx > 32768:

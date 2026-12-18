@@ -171,9 +171,10 @@ DEFAULTS: dict[str, Any] = {
     "threads": 16,  # Override to 16 threads
     "threads_batch": 16,  # Override to 16 batch threads
     "timeout": 3600,
-    "mlock": True,  # Prevent swapping - critical for CPU performance
+    "mlock": True,  # Prevent swapping - critical for CPU performance (deprecated, use load_mode)
     "flash_attn": "on",  # Enable flash attention explicitly
-    "no_mmap": False,  # Disable mmap on CPU for better performance
+    "no_mmap": False,  # Disable mmap on CPU for better performance (deprecated, use load_mode)
+    "load_mode": "auto",  # Load mode: auto, none, mmap, mlock, mmap+mlock, dio (auto = llama.cpp default)
     "parallel": 1,  # Override to single parallel sequence (value 1)
     "ubatch_size": 4096,
     # Agent/Tool parameters

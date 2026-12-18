@@ -1133,20 +1133,12 @@ def build_cmd(model: str, port: int | str, meta: dict[str, Any]) -> list[str]:
     # Use Windows binary for WSL instead (default behavior)
     if False and WSL and is_linux_binary and not uses_serve_subcommand:
         pass
-    # Handle load-mode for mlock and mmap (new llama.cpp API)
-    # llama.cpp expects "mmap+mlock" order (mmap first)
-    load_modes = []
-    # Enable mmap by default unless explicitly disabled
-    if not meta.get("no_mmap", DEFAULTS["no_mmap"]):
-        load_modes.append("mmap")
-    if meta.get("mlock", DEFAULTS["mlock"]):
-        load_modes.append("mlock")
-    # If neither mlock nor mmap, use "none"
-    if load_modes:
-        # Use '+' as separator for llama.cpp load-mode (e.g., "mmap+mlock")
-        cmd += ["--load-mode", "+".join(load_modes)]
-    else:
-        cmd += ["--load-mode", "none"]
+    # Handle load-mode (new llama.cpp API)
+    # Values: auto, none, mmap, mlock, mmap+mlock, dio
+    # "auto" means don't pass --load-mode (llama.cpp uses its default)
+    load_mode = meta.get("load_mode", DEFAULTS["load_mode"])
+    if load_mode and load_mode != "auto":
+        cmd += ["--load-mode", load_mode]
     
     # Memory Management: lazy-mode (lazy loading)
     lazy_mode = meta.get("lazy_mode", DEFAULTS["lazy_mode"])

@@ -449,6 +449,7 @@ def api_start():
             "mlock": model_dict.mlock,
             "flash_attn": model_dict.flash_attn,
             "no_mmap": model_dict.no_mmap,
+            "load_mode": getattr(model_dict, 'load_mode', 'auto'),
             "parallel": model_dict.parallel,
             "ubatch_size": model_dict.ubatch_size,
             # Platform/Backend selection for llama.cpp binary

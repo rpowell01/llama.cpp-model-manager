@@ -1246,8 +1246,18 @@ async function renderPanelProperties(data, modelName) {
     <h3>Memory Management</h3>
     <div class="panel-grid">`;
     
-    addEditable("Use MLock", "mlock", data.mlock, "checkbox");
-    addEditable("No MMap", "no_mmap", data.no_mmap, "checkbox");
+    // Load Mode dropdown (replaces Use MLock and No MMap checkboxes)
+    const loadModeVal = data.load_mode == null ? "auto" : data.load_mode;
+    let loadModeSelect = `<select class="meta-input" data-field="load_mode">`;
+    ["auto", "none", "mmap", "mlock", "mmap+mlock", "dio"].forEach((val) => {
+      loadModeSelect += `<option value="${val}" ${loadModeVal === val ? "selected" : ""}>${val}</option>`;
+    });
+    loadModeSelect += `</select>`;
+    html += `<div class="panel-item">
+      <span class="label">Load Mode</span>
+      <span class="value">${loadModeSelect}</span>
+    </div>`;
+    
     addEditable("NUMA Aware", "numa", data.numa, "checkbox");
     
     // NUMA Mode dropdown
@@ -2090,8 +2100,7 @@ content.querySelectorAll('.panel-section h3').forEach(h3 => {
       'batch_size': 32768,
       
       // Memory Management
-      'mlock': true,
-      'no_mmap': false,
+      'load_mode': 'auto',
       'numa': true,
       'numa_value': 'distribute',
        'cpu_affinity': 'auto',

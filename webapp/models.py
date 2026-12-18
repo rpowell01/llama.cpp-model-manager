@@ -168,6 +168,7 @@ class Model:
     mlock: bool = True
     flash_attn: str = "off"
     no_mmap: bool = True
+    load_mode: str = "auto"  # Load mode: auto, none, mmap, mlock, mmap+mlock, dio
     parallel: int = 4
     ubatch_size: int = 512
     file_exists: bool = False
@@ -311,6 +312,7 @@ class Model:
             mlock=data.get("mlock", True),
             flash_attn=data.get("flash_attn", "off"),
             no_mmap=data.get("no_mmap", True),
+            load_mode=data.get("load_mode", "auto"),
             parallel=data.get("parallel", 4),
             ubatch_size=data.get("ubatch_size", 512),
             file_exists=data.get("file_exists", False),
@@ -533,6 +535,7 @@ def add_model_entry(
     mlock: bool = True,
     flash_attn: str = "off",
     no_mmap: bool = True,
+    load_mode: str = "auto",
     parallel: int = 4,
     ubatch_size: int = 512,
     # Agent/Tool parameters
@@ -671,6 +674,7 @@ def add_model_entry(
             "mlock": mlock,
             "flash_attn": flash_attn,
             "no_mmap": no_mmap,
+            "load_mode": load_mode,
             "parallel": parallel,
             "ubatch_size": ubatch_size,
             # Agent/Tool parameters
@@ -930,6 +934,7 @@ def _apply_defaults_to_models(models: dict[str, dict[str, Any]]) -> None:
         "mlock": DEFAULTS["mlock"],
         "flash_attn": DEFAULTS["flash_attn"],
         "no_mmap": DEFAULTS["no_mmap"],
+        "load_mode": DEFAULTS["load_mode"],
         "parallel": DEFAULTS["parallel"],
         "ubatch_size": DEFAULTS["ubatch_size"],
         "jinja": DEFAULTS["jinja"],
@@ -1062,6 +1067,7 @@ def scan_models_directory() -> dict[str, dict[str, Any]]:
                 "mlock": DEFAULTS["mlock"],
                 "flash_attn": DEFAULTS["flash_attn"],
                 "no_mmap": DEFAULTS["no_mmap"],
+                "load_mode": DEFAULTS["load_mode"],
                 "parallel": DEFAULTS["parallel"],
                 "ubatch_size": DEFAULTS["ubatch_size"],
                 # Speculative decoding defaults

@@ -113,6 +113,7 @@ def api_download():
                 "mlock": DEFAULTS["mlock"],
                 "flash_attn": DEFAULTS["flash_attn"],
                 "no_mmap": DEFAULTS["no_mmap"],
+                "load_mode": DEFAULTS["load_mode"],
                 "parallel": DEFAULTS["parallel"],
                 "ubatch_size": DEFAULTS["ubatch_size"],
             }
