@@ -154,7 +154,8 @@
     "moe_cache_fit": false,
     "moe_cache_cpu_share": 0,
     "fit": "on",
-    "load_mode": "auto"
+    "load_mode": "auto",
+    "fit_target": "1024"
   },
   "oxcoder-9b.q4-k-m": {
     "model_path": "/mnt/c/llama.cpp-models/oxcoder-9b.q4-k-m/OxCoder-9B.Q4_K_M.gguf",
@@ -309,7 +310,8 @@
     "moe_cache_fit": false,
     "moe_cache_cpu_share": 0,
     "fit": "on",
-    "load_mode": "auto"
+    "load_mode": "auto",
+    "fit_target": "1024"
   },
   "pentacoder-9b.i1-q4-k-m": {
     "model_path": "/mnt/c/llama.cpp-models/pentacoder-9b.i1-q4-k-m/PentaCoder-9B.i1-Q4_K_M.gguf",
@@ -465,7 +467,8 @@
     "moe_cache_fit": false,
     "moe_cache_cpu_share": 0,
     "fit": "on",
-    "load_mode": "auto"
+    "load_mode": "auto",
+    "fit_target": "1024"
   },
   "mellum2-12b-a2.5b-instruct.i1-q4-k-m": {
     "model_path": "/mnt/c/llama.cpp-models/mellum2-12b-a2.5b-instruct.i1-q4-k-m/Mellum2-12B-A2.5B-Instruct.i1-Q4_K_M.gguf",
@@ -652,7 +655,8 @@
     "moe_cache_fit": false,
     "moe_cache_cpu_share": 0,
     "fit": "on",
-    "load_mode": "auto"
+    "load_mode": "auto",
+    "fit_target": "1024"
   },
   "qwopus3-5-9b-coder-flash.i1-q4-k-m": {
     "model_path": "/mnt/c/llama.cpp-models/qwopus3-5-9b-coder-flash.i1-q4-k-m/Qwopus3-5-9B-Coder-Flash.i1-Q4_K_M.gguf",
@@ -851,7 +855,8 @@
     "moe_cache_fit": false,
     "moe_cache_cpu_share": 0,
     "fit": "on",
-    "load_mode": "auto"
+    "load_mode": "auto",
+    "fit_target": "1024"
   },
   "koa-ai-v2-code-9b.i1-q4-k-m": {
     "model_path": "/mnt/c/llama.cpp-models/koa-ai-v2-code-9b.i1-q4-k-m/Koa-AI-v2-code-9B.i1-Q4_K_M.gguf",
@@ -1013,7 +1018,8 @@
     "moe_cache_fit": false,
     "moe_cache_cpu_share": 0,
     "fit": "on",
-    "load_mode": "auto"
+    "load_mode": "auto",
+    "fit_target": "1024"
   },
   "openai-20b-neo-code-dimat-mxfp4-moe4": {
     "model_path": "/mnt/c/llama.cpp-models/openai-20b-neo-code-dimat-mxfp4-moe4/OpenAI-20B-NEO-CODE-DIMAT-MXFP4_MOE4.gguf",
@@ -1364,7 +1370,8 @@
     "moe_cache_fit": false,
     "moe_cache_cpu_share": 0,
     "fit": "on",
-    "load_mode": "auto"
+    "load_mode": "auto",
+    "fit_target": "1024"
   },
   "lfm2.5-24b-a2b-tbrill-neo-iq4-xs": {
     "model_path": "/mnt/c/llama.cpp-models/lfm2.5-24b-a2b-tbrill-neo-iq4-xs/LFM2.5-24B-A2B-TBrill-NEO-IQ4_XS.gguf",
@@ -1717,7 +1724,8 @@
     "moe_cache_fit": false,
     "moe_cache_cpu_share": 0,
     "fit": "on",
-    "load_mode": "auto"
+    "load_mode": "auto",
+    "fit_target": "1024"
   },
   "gpt-oss-20b-q5-k-m": {
     "model_path": "/mnt/c/llama.cpp-models/gpt-oss-20b-q5-k-m/gpt-oss-20b-Q5_K_M.gguf",
@@ -1916,7 +1924,8 @@
     "moe_cache_fit": false,
     "moe_cache_cpu_share": 0,
     "fit": "on",
-    "load_mode": "auto"
+    "load_mode": "auto",
+    "fit_target": "1024"
   },
   "groot-19b-a3b-261023-q4-k-m": {
     "model_path": "/mnt/c/llama.cpp-models/groot-19b-a3b-261023-q4-k-m/Groot-19B-A3B-261023-Q4_K_M.gguf",
@@ -2072,7 +2081,8 @@
     "moe_cache_fit": false,
     "moe_cache_cpu_share": 0,
     "fit": "on",
-    "load_mode": "auto"
+    "load_mode": "auto",
+    "fit_target": "1024"
   },
   "vibecoder-20b-rl1-0.i1-q4-k-m": {
     "model_path": "/mnt/c/llama.cpp-models/vibecoder-20b-rl1-0.i1-q4-k-m/VibeCoder-20b-RL1_0.i1-Q4_K_M.gguf",
@@ -2271,7 +2281,8 @@
     "moe_cache_fit": false,
     "moe_cache_cpu_share": 0,
     "fit": "on",
-    "load_mode": "auto"
+    "load_mode": "auto",
+    "fit_target": "1024"
   },
   "ternary-flint-40b-pq2-0-calibrated-11gb": {
     "model_path": "/mnt/c/llama.cpp-models/ternary-flint-40b-pq2-0-calibrated-11gb/Ternary-Flint-40B-PQ2_0-Calibrated-11GB.gguf",
@@ -2469,7 +2480,8 @@
     "moe_cache_fit": false,
     "moe_cache_cpu_share": 0,
     "fit": "on",
-    "load_mode": "auto"
+    "load_mode": "auto",
+    "fit_target": "1024"
   },
   "tiel-coder-35b-a3b-mtp-ud-iq4-xs": {
     "model_path": "/mnt/c/llama.cpp-models/tiel-coder-35b-a3b-mtp-ud-iq4-xs/Tiel-Coder-35B-A3B-MTP-UD-IQ4_XS.gguf",
@@ -2887,7 +2899,8 @@
     "moe_cache_fit": false,
     "moe_cache_cpu_share": 0,
     "fit": "on",
-    "load_mode": "auto"
+    "load_mode": "auto",
+    "fit_target": "1024"
   },
   "mmproj": {
     "model_path": "/mnt/c/llama.cpp-models/minicpm-v-4.7-35b-a3b-ad-iq4-xs-iq3-s/mmproj/mmproj-model-f16-4x.gguf",
@@ -3061,7 +3074,8 @@
     "moe_cache_fit": false,
     "moe_cache_cpu_share": 0,
     "fit": "on",
-    "load_mode": "auto"
+    "load_mode": "auto",
+    "fit_target": "1024"
   },
   "dspark-Inkling-2-Mini-Q8_0": {
     "model_path": "/mnt/c/llama.cpp-models/dspark-Inkling-2-Mini-Q8_0/dspark-Inkling-2-Mini-Q8_0.gguf",
@@ -3251,7 +3265,8 @@
     "moe_cache_fit": false,
     "moe_cache_cpu_share": 0,
     "fit": "on",
-    "load_mode": "auto"
+    "load_mode": "auto",
+    "fit_target": "1024"
   },
   "whittle-next-27b-a3b-v4.4-q4-k-m": {
     "model_path": "/mnt/c/llama.cpp-models/whittle-next-27b-a3b-v4.4-q4-k-m/Whittle-Next-27B-A3B-v4.4-Q4_K_M.gguf",
@@ -3449,7 +3464,8 @@
     "moe_cache_fit": false,
     "moe_cache_cpu_share": 0,
     "fit": "on",
-    "load_mode": "auto"
+    "load_mode": "auto",
+    "fit_target": "1024"
   },
   "inkling-2-mini-apex-i-nanoplus-v2.1": {
     "model_path": "/mnt/c/llama.cpp-models/inkling-2-mini-apex-i-nanoplus-v2.1/Inkling-2-Mini-APEX-I-NanoPlus-V2.1.gguf",
@@ -3650,7 +3666,8 @@
     "moe_cache_fit": false,
     "moe_cache_cpu_share": 0,
     "fit": "on",
-    "load_mode": "auto"
+    "load_mode": "auto",
+    "fit_target": "1024"
   },
   "glm-4.7-flash-30b-a3b-hellfire-turbo-brilliance-50x-agi-neo-iq4-xs": {
     "model_path": "/mnt/c/llama.cpp-models/glm-4.7-flash-30b-a3b-hellfire-turbo-brilliance-50x-agi-neo-iq4-xs/GLM-4.7-Flash-30B-A3B-Hellfire-Turbo-Brilliance-50x-AGI-NEO-IQ4_XS.gguf",
@@ -3849,7 +3866,8 @@
     "moe_cache_fit": false,
     "moe_cache_cpu_share": 0,
     "fit": "on",
-    "load_mode": "auto"
+    "load_mode": "auto",
+    "fit_target": "1024"
   },
   "minicpm-v-4.7-35b-a3b-ad-iq4-xs-iq3-s": {
     "model_path": "/mnt/c/llama.cpp-models/minicpm-v-4.7-35b-a3b-ad-iq4-xs-iq3-s/MiniCPM-V-4.7-35B-A3B-AD-IQ4_XS-IQ3_S.gguf",
@@ -3857,13 +3875,13 @@
     "filename": "MiniCPM-V-4.7-35B-A3B-AD-IQ4_XS-IQ3_S.gguf",
     "expected_size": 17608570944,
     "port": 9931,
-    "threads": 16,
-    "threads_batch": 16,
+    "threads": -1,
+    "threads_batch": -1,
     "timeout": 3600,
     "mlock": true,
     "flash_attn": "on",
     "no_mmap": false,
-    "parallel": "1",
+    "parallel": "auto",
     "ubatch_size": 4096,
     "jinja": true,
     "reasoning_preserve": true,
@@ -3871,7 +3889,7 @@
     "device": "",
     "cpu_moe": false,
     "n_cpu_moe": 30,
-    "moe_cache_mib": 8096,
+    "moe_cache_mib": -1,
     "cache_type_k": "f16",
     "cache_type_v": "f16",
     "numa": true,
@@ -4050,7 +4068,8 @@
     "moe_cache_fit": true,
     "moe_cache_cpu_share": -1,
     "fit": "on",
-    "load_mode": "none"
+    "load_mode": "none",
+    "fit_target": "4096"
   },
   "dspark-minicpm-v-4-7-35b-a3b-f16": {
     "model_path": "/mnt/c/llama.cpp-models/dspark-minicpm-v-4-7-35b-a3b-f16/dspark-MiniCPM-V-4_7-35B-A3B-F16.gguf",
@@ -4248,7 +4267,8 @@
     "moe_cache_fit": false,
     "moe_cache_cpu_share": 0,
     "fit": "on",
-    "load_mode": "auto"
+    "load_mode": "auto",
+    "fit_target": "1024"
   },
   "nvidia-nemotron-3.5-30b-a3b-maxq-16gb": {
     "model_path": "/mnt/c/llama.cpp-models/nvidia-nemotron-3.5-30b-a3b-maxq-16gb/NVIDIA-Nemotron-3.5-30B-A3B-MaxQ-16GB.gguf",
@@ -4449,7 +4469,8 @@
     "moe_cache_fit": false,
     "moe_cache_cpu_share": 0,
     "fit": "on",
-    "load_mode": "auto"
+    "load_mode": "auto",
+    "fit_target": "1024"
   },
   "Qwen3-VL-30B-A3B-Instruct.i1-Q4_K_M": {
     "model_path": "/mnt/c/llama.cpp-models/qwen3-vl-30b-a3b-instruct-i1-q4-k-m/Qwen3-VL-30B-A3B-Instruct.i1-Q4_K_M.gguf",
@@ -4644,7 +4665,8 @@
     "moe_cache_fit": false,
     "moe_cache_cpu_share": 0,
     "fit": "on",
-    "load_mode": "auto"
+    "load_mode": "auto",
+    "fit_target": "1024"
   },
   "raon-1-mini-iq4-xs": {
     "model_path": "/mnt/c/llama.cpp-models/raon-1-mini-iq4-xs/raon-1-mini-IQ4_XS.gguf",
@@ -4843,7 +4865,8 @@
     "moe_cache_fit": false,
     "moe_cache_cpu_share": 0,
     "fit": "on",
-    "load_mode": "auto"
+    "load_mode": "auto",
+    "fit_target": "1024"
   },
   "nvidia-nemotron-3-nano-30b-a3b-iq4-xs": {
     "model_path": "/mnt/c/llama.cpp-models/nvidia-nemotron-3-nano-30b-a3b-iq4-xs/nvidia_Nemotron-3-Nano-30B-A3B-IQ4_XS.gguf",
@@ -5043,7 +5066,8 @@
     "moe_cache_fit": false,
     "moe_cache_cpu_share": 0,
     "fit": "on",
-    "load_mode": "auto"
+    "load_mode": "auto",
+    "fit_target": "1024"
   },
   "minicpm5-15b-a2.5b-dspark": {
     "model_path": "/mnt/c/llama.cpp-models/minicpm5-15b-a2.5b-dspark/MiniCPM5-15B-A2.5B-DSpark.gguf",
@@ -5242,7 +5266,8 @@
     "moe_cache_fit": false,
     "moe_cache_cpu_share": 0,
     "fit": "on",
-    "load_mode": "auto"
+    "load_mode": "auto",
+    "fit_target": "1024"
   },
   "qwen4-35b-a3b-ud-iq3-s": {
     "model_path": "/mnt/c/llama.cpp-models/qwen4-35b-a3b-ud-iq3-s/Qwen4-35B-A3B-UD-IQ3_S-00001-of-00002.gguf",
@@ -5441,7 +5466,8 @@
     "moe_cache_fit": false,
     "moe_cache_cpu_share": 0,
     "fit": "on",
-    "load_mode": "auto"
+    "load_mode": "auto",
+    "fit_target": "1024"
   },
   "engram": {
     "model_path": "/mnt/c/llama.cpp-models/qwen4-35b-a3b-ud-iq3-s/engram/Qwen4-35B-A3B-UD-IQ3_S-00002-of-00002.gguf",
@@ -5615,7 +5641,8 @@
     "moe_cache_fit": false,
     "moe_cache_cpu_share": 0,
     "fit": "on",
-    "load_mode": "auto"
+    "load_mode": "auto",
+    "fit_target": "1024"
   },
   "qwen4-35b-a3b-gsq-rco-iq3-xxs-00001-of-00002": {
     "model_path": "/mnt/c/llama.cpp-models/qwen4-35b-a3b-gsq-rco-iq3-xxs-00001-of-00002/Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf",
@@ -5816,7 +5843,8 @@
     "moe_cache_fit": false,
     "moe_cache_cpu_share": 0,
     "fit": "on",
-    "load_mode": "auto"
+    "load_mode": "auto",
+    "fit_target": "1024"
   },
   "ngram": {
     "model_path": "/mnt/c/llama.cpp-models/qwen4-35b-a3b-gsq-rco-iq3-xxs-00001-of-00002/ngram/Qwen4-35B-A3B-ngram-BF16.gguf",
@@ -5990,6 +6018,7 @@
     "moe_cache_fit": false,
     "moe_cache_cpu_share": 0,
     "fit": "on",
-    "load_mode": "auto"
+    "load_mode": "auto",
+    "fit_target": "1024"
   }
 }

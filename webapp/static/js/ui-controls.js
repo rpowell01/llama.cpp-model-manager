@@ -1218,8 +1218,8 @@ async function renderPanelProperties(data, modelName) {
     <h3>Performance & Threading</h3>
     <div class="panel-grid">`;
     
-    addEditable("Threads", "threads", data.threads, "number", 1, 0, undefined, undefined, "Set to -1 to let llama.cpp auto-assign the optimal number of threads based on hardware.");
-    addEditable("Threads Batch", "threads_batch", data.threads_batch, "number", 1, 0, undefined, undefined, "Set to -1 to let llama.cpp auto-assign the optimal batch thread count based on hardware.");
+    addEditable("Threads", "threads", data.threads, "number", 1, 0, undefined, "Set to -1 to let llama.cpp auto-assign the optimal number of threads based on hardware.");
+    addEditable("Threads Batch", "threads_batch", data.threads_batch, "number", 1, 0, undefined, "Set to -1 to let llama.cpp auto-assign the optimal batch thread count based on hardware.");
     addEditable("Timeout", "timeout", data.timeout, "number", 1, 0);
     
     // Parallel dropdown with "auto" option
@@ -1236,7 +1236,7 @@ async function renderPanelProperties(data, modelName) {
       <span class="value">${parallelSelect}</span>
     </div>`;
     
-    addEditable("UBatch Size", "ubatch_size", data.ubatch_size, "number", 1, 1, undefined, undefined, "Set to -1 to let llama.cpp auto-assign the optimal ubatch size based on available memory.");
+    addEditable("UBatch Size", "ubatch_size", data.ubatch_size, "number", 1, 1, undefined, "Set to -1 to let llama.cpp auto-assign the optimal ubatch size based on available memory.");
     addEditable("Batch Size", "batch_size", data.batch_size, "number", 1, 1);
     
     html += `</div></div>`;
