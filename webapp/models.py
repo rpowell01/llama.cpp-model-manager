@@ -550,6 +550,7 @@ def add_model_entry(
     n_cpu_moe: int = 0,
     moe_cache_mib: int = 0,
     moe_cache_fit: bool = False,
+    moe_cache_cpu_share: int = 0,
     fit: str = "on",
     fit_target: str = "1024",
     cache_type_k: str = "f16",
