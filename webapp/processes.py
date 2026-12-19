@@ -1197,11 +1197,12 @@ def build_cmd(model: str, port: int | str, meta: dict[str, Any]) -> list[str]:
             cmd += ["--reasoning-effort", reasoning_effort]
         
         reasoning_budget = meta.get("reasoning_budget", DEFAULTS["reasoning_budget"])
-        if reasoning_budget is not None:
+        if reasoning_budget is not None and reasoning_budget != -1:
             cmd += ["--reasoning-budget", str(reasoning_budget)]
         
         reasoning_budget_message = meta.get("reasoning_budget_message", DEFAULTS["reasoning_budget_message"])
-        if reasoning_budget_message:
+        # Only include --reasoning-budget-message if reasoning_budget is not -1
+        if reasoning_budget is not None and reasoning_budget != -1 and reasoning_budget_message:
             cmd += ["--reasoning-budget-message", reasoning_budget_message]
 
     # Overthinking penalty: resolve each exact entry independently with the
