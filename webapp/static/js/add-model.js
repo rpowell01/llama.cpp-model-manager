@@ -143,6 +143,27 @@ document.addEventListener('DOMContentLoaded', function () {
         return;
       }
       
+      // Validate required fields
+      const repoInput = document.querySelector('input[name="repo"]');
+      const filenameInput = document.querySelector('input[name="filename"]');
+      const expectedSizeInput = document.querySelector('input[name="expected_size"]');
+      
+      if (!repoInput.value.trim()) {
+        alert('Please enter a Hugging Face repository name (e.g., bartowski/phi-4-GGUF).');
+        repoInput.focus();
+        return;
+      }
+      if (!filenameInput.value.trim()) {
+        alert('Please enter a filename (e.g., phi-4-Q4_K_M.gguf).');
+        filenameInput.focus();
+        return;
+      }
+      if (!expectedSizeInput.value.trim()) {
+        alert('Please enter an expected size in bytes.');
+        expectedSizeInput.focus();
+        return;
+      }
+      
       const formData = new FormData(e.target);
       const data = {};
       formData.forEach((value, key) => {
