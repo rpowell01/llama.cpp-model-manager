@@ -16,8 +16,8 @@ import { state } from './state.js';
  *   - "coding"      Coding rating, highest first
  *   - "speed-coding" Speed rating first, Coding rating as tie-breaker
  *
- * `hideSpecModels` hides tiles for models flagged as speculative decoding
- * models, which are only ever used as a draft model by their parent.
+ * `hideAuxModels` hides tiles for auxiliary file types (speculative decoding,
+ * multimodal projector, PLE ngram table) that are not primary models.
  *
  * Persisted in localStorage so the choice survives a page reload.
  */
@@ -35,7 +35,7 @@ export const TILE_SORT_ORDERS = [
 const TILE_SORT_VALUES = TILE_SORT_ORDERS.map((o) => o.value);
 
 function loadTilePrefs() {
-  const fallback = { sortOrder: "name", hideSpecModels: false, hideMmprojModels: false, hideNgramTableModels: false, hideModel: false };
+  const fallback = { sortOrder: "name", hideAuxModels: false, hideModel: false };
   try {
     const raw = localStorage.getItem(TILE_PREFS_KEY);
     if (!raw) return fallback;
@@ -44,9 +44,7 @@ function loadTilePrefs() {
       sortOrder: TILE_SORT_VALUES.includes(parsed?.sortOrder)
         ? parsed.sortOrder
         : fallback.sortOrder,
-      hideSpecModels: !!parsed?.hideSpecModels,
-      hideMmprojModels: !!parsed?.hideMmprojModels,
-      hideNgramTableModels: !!parsed?.hideNgramTableModels,
+      hideAuxModels: !!parsed?.hideAuxModels,
       hideModel: !!parsed?.hideModel,
     };
   } catch (e) {
@@ -520,9 +518,7 @@ export function renderTiles(rows, dlMap, query) {
   }
 
   const filtered = deduplicated.filter((r) => {
-    if (tilePrefs.hideSpecModels && r.speculative_decoding_model) return false;
-    if (tilePrefs.hideMmprojModels && r.mmproj_model) return false;
-    if (tilePrefs.hideNgramTableModels && r.ngram_table_model) return false;
+    if (tilePrefs.hideAuxModels && (r.speculative_decoding_model || r.mmproj_model || r.ngram_table_model)) return false;
     const q = query.toLowerCase();
     const modelMatch = r.model.toLowerCase().includes(q) || String(r.port).includes(q);
 

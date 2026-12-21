@@ -415,16 +415,14 @@ function initTileControls() {
   // Load tile preferences from localStorage
   const TILE_PREFS_KEY = 'tile_prefs';
   function loadTilePrefs() {
-    const fallback = { sortOrder: 'name', hideSpecModels: false, hideMmprojModels: false, hideNgramTableModels: false, hideModel: false };
+    const fallback = { sortOrder: 'name', hideAuxModels: false, hideModel: false };
     try {
       const raw = localStorage.getItem(TILE_PREFS_KEY);
       if (!raw) return fallback;
       const parsed = JSON.parse(raw);
       return {
         sortOrder: parsed?.sortOrder || fallback.sortOrder,
-        hideSpecModels: !!parsed?.hideSpecModels,
-        hideMmprojModels: !!parsed?.hideMmprojModels,
-        hideNgramTableModels: !!parsed?.hideNgramTableModels,
+        hideAuxModels: !!parsed?.hideAuxModels,
         hideModel: !!parsed?.hideModel,
       };
     } catch (e) {
@@ -436,9 +434,7 @@ function initTileControls() {
   const tilePrefs = loadTilePrefs();
 
   const sortSelect = document.getElementById('tileSortOrder');
-  const hideSpecCheckbox = document.getElementById('hideSpecModels');
-  const hideMmprojCheckbox = document.getElementById('hideMmprojModels');
-  const hideNgramTableCheckbox = document.getElementById('hideNgramTableModels');
+  const hideAuxCheckbox = document.getElementById('hideAuxModels');
 
   // Populate sort dropdown from TILE_SORT_ORDERS (defined in ui-controls.js)
   if (sortSelect && typeof TILE_SORT_ORDERS !== 'undefined') {
@@ -455,31 +451,13 @@ function initTileControls() {
     console.warn('Tile sort order control not found');
   }
 
-  if (hideSpecCheckbox) {
-    hideSpecCheckbox.checked = tilePrefs.hideSpecModels;
-    hideSpecCheckbox.addEventListener('change', function() {
-      updateTilePrefs({ hideSpecModels: this.checked });
+  if (hideAuxCheckbox) {
+    hideAuxCheckbox.checked = tilePrefs.hideAuxModels;
+    hideAuxCheckbox.addEventListener('change', function() {
+      updateTilePrefs({ hideAuxModels: this.checked });
     });
   } else {
-    console.warn('Hide speculative models control not found');
-  }
-
-  if (hideMmprojCheckbox) {
-    hideMmprojCheckbox.checked = tilePrefs.hideMmprojModels;
-    hideMmprojCheckbox.addEventListener('change', function() {
-      updateTilePrefs({ hideMmprojModels: this.checked });
-    });
-  } else {
-    console.warn('Hide mmproj models control not found');
-  }
-
-  if (hideNgramTableCheckbox) {
-    hideNgramTableCheckbox.checked = tilePrefs.hideNgramTableModels;
-    hideNgramTableCheckbox.addEventListener('change', function() {
-      updateTilePrefs({ hideNgramTableModels: this.checked });
-    });
-  } else {
-    console.warn('Hide ngram table models control not found');
+    console.warn('Hide auxiliary models control not found');
   }
 
   const hideModelCheckbox = document.getElementById('hideModel');
