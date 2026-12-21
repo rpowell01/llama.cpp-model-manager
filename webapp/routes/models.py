@@ -247,7 +247,7 @@ def api_update_model_meta():
     "n_cpu_moe": int,
     "moe_cache_mib": int,
     "moe_cache_fit": bool,
-    "moe_cache_cpu_share": int,
+    "moe_cache_cpu_share": float,
     "fit": str,
     "fit_target": str,
     "cache_type_k": str,

@@ -1326,7 +1326,7 @@ async function renderPanelProperties(data, modelName) {
     html += `<div class="panel-item" id="moe-cache-cpu-share-row" style="${(!cpuMoe && nCpuMoe === 0) ? 'display:none;' : ''}">
       <span class="label" title="Set to -1 to let --moe-cache-fit auto-pick this value. When --moe-cache-fit is enabled, this parameter stays at 0 unless explicitly given.">MoE Cache CPU Share</span>
       <span class="value">
-        <input type="number" class="meta-input" data-field="moe_cache_cpu_share" value="${he(String(moeCacheCpuShare))}" step="1" min="-1" placeholder="-1 = auto-pick">
+        <input type="number" class="meta-input" data-field="moe_cache_cpu_share" value="${he(String(moeCacheCpuShare))}" step="0.05" min="-1" max="1" placeholder="-1 = auto-pick">
       </span>
     </div>`;
 
@@ -2122,7 +2122,7 @@ content.querySelectorAll('.panel-section h3').forEach(h3 => {
       'n_cpu_moe': 0,
       'moe_cache_mib': 0,
 'moe_cache_fit': false,
-'moe_cache_cpu_share': 0,
+'moe_cache_cpu_share': 0.0,
 'fit': 'on',
 'fit_target': '1024',
       'flash_attn': 'on',
