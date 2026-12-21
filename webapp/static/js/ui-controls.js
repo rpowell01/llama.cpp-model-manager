@@ -1216,13 +1216,6 @@ async function renderPanelProperties(data, modelName) {
     addEditable("Use Multimodal Projector Auto", "mmproj_auto", data.mmproj_auto !== false, "checkbox");
     addEditable("Multimodal Projector Offload", "mmproj_offload", data.mmproj_offload !== false, "checkbox");
     
-    // Speculative Decoding Model
-    addEditable("Speculative Decoding Model", "speculative_decoding_model", data.speculative_decoding_model, "checkbox");
-
-    // File-type categorization flags (auxiliary GGUF file types, not primary models)
-    addEditable("Multimodal Projector (mmproj)", "mmproj_model", data.mmproj_model, "checkbox");
-    addEditable("Per-Layer Embedding / Ngram Table", "ngram_table_model", data.ngram_table_model, "checkbox");
-
     html += `</div></div>`;
 
   // Performance & Threading
@@ -1794,7 +1787,15 @@ html += genParamsHtml;
 
   // Hugging Face Metadata section
   html += `<div class="panel-section collapsed">
-    <h3>Model Information</h3>`;
+    <h3>Model Information</h3>
+    <div class="panel-grid">`;
+
+  // Auxiliary file-type categorization flags
+  addEditable("Speculative Decoding Model", "speculative_decoding_model", data.speculative_decoding_model, "checkbox");
+  addEditable("Multimodal Projector (mmproj)", "mmproj_model", data.mmproj_model, "checkbox");
+  addEditable("Per-Layer Embedding / Ngram Table", "ngram_table_model", data.ngram_table_model, "checkbox");
+
+  html += `</div>`; // close panel-grid
 
   if (!data.repo) {
     html += `<div id="hf-metadata-missing" style="text-align: center; padding: 1rem 0;">
