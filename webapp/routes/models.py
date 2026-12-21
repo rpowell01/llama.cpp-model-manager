@@ -338,6 +338,9 @@ def api_update_model_meta():
     "mmproj": str,
     "mmproj_auto": bool,
     "mmproj_offload": bool,
+    # File-type categorization flags
+    "mmproj_model": bool,
+    "ngram_table_model": bool,
     # llama.cpp platform and backend selection
     "llama_cpp_platform": str,
     "llama_cpp_backend": str,

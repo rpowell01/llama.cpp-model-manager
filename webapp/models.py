@@ -255,6 +255,10 @@ class Model:
     mmproj: str = ""
     mmproj_auto: bool = True
     mmproj_offload: bool = True
+    # File-type categorization flags (mark a GGUF entry as an auxiliary file type
+    # rather than a primary model, e.g. for hiding from the tile grid)
+    mmproj_model: bool = False
+    ngram_table_model: bool = False
     # Generation / Sampling parameters
     use_generation_params: bool = True
     temperature: float = 0.7
@@ -400,6 +404,9 @@ class Model:
             mmproj=data.get("mmproj", ""),
             mmproj_auto=data.get("mmproj_auto", True),
             mmproj_offload=data.get("mmproj_offload", True),
+            # File-type categorization flags
+            mmproj_model=data.get("mmproj_model", False),
+            ngram_table_model=data.get("ngram_table_model", False),
             # Generation / Sampling parameters
             use_generation_params=data.get("use_generation_params", True),
             temperature=data.get("temperature", 0.7),

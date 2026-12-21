@@ -35,7 +35,7 @@ export const TILE_SORT_ORDERS = [
 const TILE_SORT_VALUES = TILE_SORT_ORDERS.map((o) => o.value);
 
 function loadTilePrefs() {
-  const fallback = { sortOrder: "name", hideSpecModels: false, hideModel: false };
+  const fallback = { sortOrder: "name", hideSpecModels: false, hideMmprojModels: false, hideNgramTableModels: false, hideModel: false };
   try {
     const raw = localStorage.getItem(TILE_PREFS_KEY);
     if (!raw) return fallback;
@@ -45,6 +45,8 @@ function loadTilePrefs() {
         ? parsed.sortOrder
         : fallback.sortOrder,
       hideSpecModels: !!parsed?.hideSpecModels,
+      hideMmprojModels: !!parsed?.hideMmprojModels,
+      hideNgramTableModels: !!parsed?.hideNgramTableModels,
       hideModel: !!parsed?.hideModel,
     };
   } catch (e) {
@@ -467,7 +469,7 @@ function sortModelRows(rows, order) {
 export function modelActionState(r) {
   const running = r.status && r.status.startsWith("running");
   const starting = r.status === "starting";
-  const spec = r.speculative_decoding_model;
+  const spec = r.speculative_decoding_model || r.mmproj_model || r.ngram_table_model;
   return {
     canStart: !(running || starting || !r.file_exists || spec),
     canStop: !((!running && !starting) || spec),
@@ -519,6 +521,8 @@ export function renderTiles(rows, dlMap, query) {
 
   const filtered = deduplicated.filter((r) => {
     if (tilePrefs.hideSpecModels && r.speculative_decoding_model) return false;
+    if (tilePrefs.hideMmprojModels && r.mmproj_model) return false;
+    if (tilePrefs.hideNgramTableModels && r.ngram_table_model) return false;
     const q = query.toLowerCase();
     const modelMatch = r.model.toLowerCase().includes(q) || String(r.port).includes(q);
 
@@ -539,6 +543,8 @@ export function renderTiles(rows, dlMap, query) {
       const running = r.status && r.status.startsWith("running");
       const starting = r.status === "starting";
       const isSpec = !!r.speculative_decoding_model;
+      const isMmproj = !!r.mmproj_model;
+      const isNgramTable = !!r.ngram_table_model;
       const { canStart, canStop } = modelActionState(r);
       const statusChip = running
         ? '<span class="chip ok">● running</span>'
@@ -705,6 +711,12 @@ export function renderTiles(rows, dlMap, query) {
             <b>${jsEscape(r.model)}</b>
             ${isSpec
               ? '<span class="chip spec" title="Speculative decoding model - used only as a draft model, not as a primary model">⚡ spec</span>'
+              : ""}
+            ${isMmproj
+              ? '<span class="chip mmproj" title="Multimodal projector (mmproj) file - auxiliary file, not a primary model">🖼️ mmproj</span>'
+              : ""}
+            ${isNgramTable
+              ? '<span class="chip ngram" title="Per-layer embedding / ngram table file - auxiliary file, not a primary model">🧮 ngram</span>'
               : ""}
             ${statusChip}
           </div>
@@ -1210,6 +1222,10 @@ async function renderPanelProperties(data, modelName) {
     
     // Speculative Decoding Model
     addEditable("Speculative Decoding Model", "speculative_decoding_model", data.speculative_decoding_model, "checkbox");
+
+    // File-type categorization flags (auxiliary GGUF file types, not primary models)
+    addEditable("Multimodal Projector (mmproj)", "mmproj_model", data.mmproj_model, "checkbox");
+    addEditable("Per-Layer Embedding / Ngram Table", "ngram_table_model", data.ngram_table_model, "checkbox");
 
     html += `</div></div>`;
 
@@ -2186,6 +2202,8 @@ content.querySelectorAll('.panel-section h3').forEach(h3 => {
       'mmproj': '',
       'mmproj_auto': true,
       'mmproj_offload': true,
+      'mmproj_model': false,
+      'ngram_table_model': false,
       
       // Generation / Sampling parameters
       'use_generation_params': false,
@@ -6951,7 +6969,7 @@ function populatePerformanceModelDropdown(modelSelect, preSelectModel) {
   modelSelect.innerHTML = '<option value="">Select a model</option>';
 
   const modelRows = state.currentModelRows || [];
-  const models = modelRows.filter(r => !r.speculative_decoding_model);
+  const models = modelRows.filter(r => !r.speculative_decoding_model && !r.mmproj_model && !r.ngram_table_model);
 
   const runningModels = models.filter(r => r.status && r.status.startsWith("running"));
   const nonRunningModels = models.filter(r => !r.status || !r.status.startsWith("running"));
