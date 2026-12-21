@@ -2401,6 +2401,7 @@ content.querySelectorAll('.panel-section h3').forEach(h3 => {
           "spec_draft_n_max", "spec_draft_n_min", "spec_draft_p_split",
           "spec_draft_p_min", "spec_ngram_size_n", "spec_ngram_size_m",
           "spec_ngram_min_hits",
+          "spec_ngram_mod_n_match", "spec_ngram_mod_n_min", "spec_ngram_mod_n_max",
           "grp_attn_n",
           "rating_speed", "rating_coding",
           // MoE CPU offloading
