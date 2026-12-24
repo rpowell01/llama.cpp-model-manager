@@ -1605,7 +1605,7 @@ def api_proxy_strata_context(model):
                             live["cached_tokens"] = event.get("reused")
                             live["segment"] = event.get("seg")
                             live["mode"] = event.get("mode")
-                        elif ev_type in ("recall", "recall_use"):
+                        elif ev_type in ("recall", "recall_use", "auto_recall"):
                             live["recalls"] += 1
             except Exception:
                 pass

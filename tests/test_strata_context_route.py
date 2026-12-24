@@ -24,7 +24,7 @@ def _make_app():
     return app
 
 
-def _write_journal(path: Path, conv_id: str):
+def _write_journal(path: Path, conv_id: str, extra_events=None):
     path.parent.mkdir(parents=True, exist_ok=True)
     events = [
         {
@@ -40,6 +40,8 @@ def _write_journal(path: Path, conv_id: str):
         {"event": "recall", "conv": conv_id},
         {"event": "recall_use", "conv": conv_id},
     ]
+    if extra_events:
+        events.extend(extra_events)
     with path.open("w", encoding="utf-8") as f:
         for e in events:
             f.write(json.dumps(e) + "\n")
@@ -134,3 +136,54 @@ def test_strata_context_uses_candidate_journal_for_explicit_conversation(tmp_pat
     assert ctx["segments"] == 3
     assert ctx["active_tokens"] == 123
     assert ctx["recalls"] == 2
+
+
+def test_strata_context_counts_auto_recall_events(tmp_path):
+    """Verify that auto_recall events are counted in the recalls metric."""
+    proxy_cwd_dir = tmp_path / "repo"
+    real_journal = proxy_cwd_dir / "data" / "model" / "journal.jsonl"
+    # Write journal with an auto_recall event in addition to recall and recall_use
+    _write_journal(real_journal, "conv-auto", extra_events=[
+        {"event": "auto_recall", "conv": "conv-auto"},
+        {"event": "auto_recall", "conv": "conv-auto"},
+    ])
+
+    class PM:
+        proxy_port = 8096
+        data_dir = "./data/model"
+        _pid = 333
+
+        def _resolve_data_dir(self):
+            return tmp_path / "wrong" / "data" / "model"
+
+    def fake_get(url, timeout=10, headers=None):
+        if "/v1/strata/conversations/conv-auto" in url:
+            return FakeResp(200, {
+                "archived": 1,
+                "archived_tokens": 10,
+                "masked": 0,
+                "masked_tokens": 0,
+                "segments": 3,
+                "segment_list": [],
+            })
+        return FakeResp(404, {})
+
+    app = _make_app()
+    client = app.test_client()
+    orig_resolve = Path.resolve
+
+    def resolve_side_effect(self):
+        if str(self) == "/proc/333/cwd":
+            return proxy_cwd_dir
+        return orig_resolve(self)
+
+    with patch("webapp.routes.lifecycle.get_proxy_manager", return_value=PM()):
+        with patch.object(Path, "resolve", autospec=True, side_effect=resolve_side_effect):
+            with patch("requests.get", side_effect=fake_get):
+                resp = client.get("/api/proxy/strata-context/test-model?conversation_id=conv-auto")
+
+    assert resp.status_code == 200
+    ctx = resp.get_json()["strata_context"]
+    assert ctx["conversation_id"] == "conv-auto"
+    # 1 recall + 1 recall_use + 2 auto_recall = 4 recalls
+    assert ctx["recalls"] == 4
