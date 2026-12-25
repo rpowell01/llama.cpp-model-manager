@@ -1115,6 +1115,7 @@
       "tokenizer_path": "",
       "config_override": {
         "auto_recall": true,
+        "auto_recall_hint": true,
         "autosave": true,
         "autosave_idle_s": 30,
         "autosave_keep": 8,
@@ -1514,7 +1515,8 @@
       "slot_dir": "./data/Qwen3-VL-30B-A3B-Instruct.i1-Q4_K_M/slots",
       "tokenizer_path": "",
       "config_override": {
-        "auto_recall": false,
+        "auto_recall": true,
+        "auto_recall_hint": true,
         "autosave": true,
         "autosave_idle_s": 30,
         "autosave_keep": 8,

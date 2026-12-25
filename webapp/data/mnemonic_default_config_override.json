@@ -1,5 +1,6 @@
 {
   "auto_recall": true,
+  "auto_recall_hint": true,
   "autosave": true,
   "autosave_idle_s": 30,
   "autosave_keep": 8,
