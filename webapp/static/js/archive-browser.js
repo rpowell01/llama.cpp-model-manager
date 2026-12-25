@@ -642,6 +642,13 @@ let _restoring = false;
       return;
     }
     
+    // Sort conversations by updated timestamp in descending order
+    currentData.conversations.sort((a, b) => {
+      const dateA = new Date(a.updated_at || a.created_at);
+      const dateB = new Date(b.updated_at || b.created_at);
+      return dateB - dateA;
+    });
+    
     // Item height estimate for conversation items (matches contain-intrinsic-size: 52px)
     const ITEM_HEIGHT = 52;
     
