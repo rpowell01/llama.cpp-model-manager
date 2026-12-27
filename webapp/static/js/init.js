@@ -26,6 +26,9 @@ function init() {
   // Console log panel minimize/restore
   initLogPanel();
 
+  // Hardware info bar expand/collapse
+  initHardwarePanel();
+
   // Console log search
   initLogSearch();
 
@@ -131,6 +134,47 @@ function initLogPanel() {
     const minimized = !log.classList.contains('minimized');
     applyState(minimized);
     localStorage.setItem(LOG_MIN_KEY, String(minimized));
+  });
+}
+
+// ──────────────────────────────────────────────────────────────
+// Hardware Info Bar Expand/Collapse
+// ──────────────────────────────────────────────────────────────
+function initHardwarePanel() {
+  const bar = document.getElementById('hardware-info');
+  const header = document.getElementById('hardware-header');
+  const toggleBtn = document.getElementById('hardware-toggle');
+  if (!bar || !header || !toggleBtn) {
+    console.warn('Hardware info bar or toggle button not found');
+    return;
+  }
+
+  const HW_COLLAPSED_KEY = 'hardwareInfoCollapsed';
+
+  function applyState(collapsed) {
+    bar.classList.toggle('collapsed', collapsed);
+    toggleBtn.setAttribute('aria-expanded', String(!collapsed));
+    const label = collapsed ? 'Expand hardware info' : 'Collapse hardware info';
+    toggleBtn.setAttribute('aria-label', label);
+    toggleBtn.title = label;
+    // ▾ when expanded (click to collapse), ▸ when collapsed (click to expand)
+    toggleBtn.innerHTML = collapsed ? '&#9656;' : '&#9662;';
+  }
+
+  // Default to collapsed on first visit; remember the user's choice afterwards
+  const stored = localStorage.getItem(HW_COLLAPSED_KEY);
+  applyState(stored === null ? true : stored === 'true');
+
+  function toggle() {
+    const collapsed = !bar.classList.contains('collapsed');
+    applyState(collapsed);
+    localStorage.setItem(HW_COLLAPSED_KEY, String(collapsed));
+  }
+
+  header.addEventListener('click', toggle);
+  toggleBtn.addEventListener('click', function(e) {
+    e.stopPropagation();
+    toggle();
   });
 }
 

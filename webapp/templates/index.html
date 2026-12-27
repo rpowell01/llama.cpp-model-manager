@@ -58,14 +58,12 @@
 </header>
 
 {% if hardware_info %}
-<div id="hardware-info" class="hardware-info-bar" style="
-  background: var(--surface);
-  border-bottom: 1px solid var(--surface2);
-  padding: 0.75rem 1.5rem;
-  font-size: 0.85rem;
-  color: var(--text2);
-">
-  <div style="display: flex; flex-wrap: wrap; gap: 1.5rem; align-items: center;">
+<div id="hardware-info" class="hardware-info-bar collapsed">
+  <div class="hardware-header" id="hardware-header">
+    <span class="hardware-title">Hardware</span>
+    <button id="hardware-toggle" class="hardware-toggle-btn" type="button" aria-expanded="false" aria-label="Expand hardware info" title="Expand hardware info">&#9656;</button>
+  </div>
+  <div class="hardware-content">
     <!-- CPU Info -->
     <span class="hw-item">
       <strong>CPU:</strong> {{ hardware_info.cpu_count_logical }} logical

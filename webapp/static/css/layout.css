@@ -34,6 +34,50 @@ header .badge {
   text-transform: uppercase;
 }
 
+/* Hardware info bar (collapsible, defaults to collapsed) */
+.hardware-info-bar {
+  background: var(--surface);
+  border-bottom: 1px solid var(--surface2);
+  font-size: 0.85rem;
+  color: var(--text2);
+}
+
+.hardware-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.4rem 1.5rem;
+  cursor: pointer;
+  user-select: none;
+}
+
+.hardware-title {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.hardware-toggle-btn {
+  background: transparent;
+  border: none;
+  color: var(--text2);
+  cursor: pointer;
+  font-size: 1rem;
+  padding: 0.1rem 0.4rem;
+  line-height: 1;
+}
+
+.hardware-content {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.5rem;
+  align-items: center;
+  padding: 0 1.5rem 0.75rem;
+}
+
+.hardware-info-bar.collapsed .hardware-content {
+  display: none;
+}
+
 main {
   padding: 1.5rem 2rem;
   max-width: 1200px;
