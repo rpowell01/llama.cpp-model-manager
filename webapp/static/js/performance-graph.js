@@ -18,8 +18,11 @@ import { state } from './state.js';
 // Canvas elements for the two charts (may be null before the modal opens).
 const performanceChartTime = document.getElementById('metrics-canvas-time');
 const performanceChartRate = document.getElementById('metrics-canvas-rate');
-const modelSelect = document.getElementById('model-select') || {};
-const timeRangeSelect = document.getElementById('time-range-select') || {};
+
+// NOTE: modelSelect and timeRangeSelect are looked up dynamically inside the
+// functions that need them, because the performance-graph-modal DOM does not
+// exist when this module first loads. Capturing them as module-level
+// constants would result in empty objects ({}).
 
 let metricsChart = null;
 let metricsChartTime = null;
@@ -290,7 +293,8 @@ function setMetricsStatus(message) {
  * is open and a model is selected.
  */
 export async function loadModelMetrics(event) {
-  const modelName = (event?.target?.value) || (modelSelect?.value) || '';
+  const modelSelectEl = document.getElementById('model-select');
+  const modelName = (event?.target?.value) || (modelSelectEl?.value) || '';
   if (!modelName) return;
 
   // Only refresh when the modal is open and a model is selected.
@@ -322,6 +326,7 @@ export async function loadModelMetrics(event) {
     // choice is respected within a single model view.
     if (modelName !== lastMetricModel) {
       currentTimeRange = isRunning ? 'current' : '24h';
+      const timeRangeSelect = document.getElementById('time-range-select');
       if (timeRangeSelect) {
         timeRangeSelect.value = currentTimeRange;
       }
@@ -793,12 +798,14 @@ export function rechart() {
  * Call once after the DOM is ready (from init.js).
  */
 export function initPerformanceGraph() {
-  if (modelSelect) {
-    modelSelect.addEventListener('change', loadModelMetrics);
+  const modelSelectEl = document.getElementById('model-select');
+  const timeRangeSelectEl = document.getElementById('time-range-select');
+  if (modelSelectEl) {
+    modelSelectEl.addEventListener('change', loadModelMetrics);
   }
-  if (timeRangeSelect) {
-    timeRangeSelect.addEventListener('change', () => {
-      currentTimeRange = timeRangeSelect.value;
+  if (timeRangeSelectEl) {
+    timeRangeSelectEl.addEventListener('change', () => {
+      currentTimeRange = timeRangeSelectEl.value;
       metricTimestamps = [];
       metricPromptEvalTimes = [];
       metricPromptEvalRates = [];
