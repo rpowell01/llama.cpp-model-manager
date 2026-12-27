@@ -186,8 +186,8 @@ function initLogSearch() {
     if (!term) return;
 
     const text = logContent.textContent;
-    const lowerText = text.toLowerCase();
-    const lowerTerm = term.toLowerCase();
+    const lowerText = text.toLocaleLowerCase();
+    const lowerTerm = term.toLocaleLowerCase();
     let index = 0;
 
     while ((index = lowerText.indexOf(lowerTerm, index)) !== -1) {
@@ -245,9 +245,25 @@ function initLogSearch() {
 
     try {
       const termLength = term.length;
+      // Guard against an empty term: indexOf advances by lowerTerm.length,
+      // which is 0 for an empty term and would infinite-loop. findOccurrence()
+      // trims and returns early on an empty term so this is unreachable via
+      // the UI, but highlightAtIndex duplicates the search logic and must be
+      // robust on its own.
+      if (termLength === 0) return;
+
       const text = container.textContent;
       const lowerText = text.toLocaleLowerCase();
       const lowerTerm = term.toLocaleLowerCase();
+
+      // NOTE (Unicode limitation): match indices are computed on lowerText but
+      // applied as offsets into the original text, and matchEnd uses the
+      // original term.length. Characters whose lowercase form changes length
+      // (e.g. U+0130 LATIN CAPITAL LETTER I WITH DOT ABOVE -> "i\u0307") desync
+      // these offsets and can highlight the wrong text.
+      // findAllOccurrences() and highlightAtIndex() both use toLocaleLowerCase()
+      // so they at least agree with each other; a fully offset-correct fold
+      // requires remapping lowercased positions back to original-text positions.
 
       // Find all match indices in the full concatenated text
       const matchIndices = [];
@@ -259,9 +275,12 @@ function initLogSearch() {
 
       if (matchIndices.length === 0) return;
 
-      // Find which match index corresponds to our startIndex
+      // Find which match index corresponds to our startIndex. If startIndex is
+      // not a recorded match (should not happen via findOccurrence), bail out
+      // rather than silently highlighting match 0 and desyncing the current
+      // match from the status count.
       let matchIdx = matchIndices.findIndex(m => m === startIndex);
-      if (matchIdx === -1) matchIdx = 0;
+      if (matchIdx === -1) return;
 
       // Remove any previous highlights and normalize (merges adjacent text
       // nodes so the offset map below matches container.textContent exactly)
@@ -289,16 +308,27 @@ function initLogSearch() {
       // Process matches from LAST to FIRST. splitText only affects the node
       // being split, so earlier (lower-offset) matches and their node offsets
       // remain valid.
+      let targetSpan = null;
+      let nodeIdx = nodes.length - 1;
       for (let m = matchIndices.length - 1; m >= 0; m--) {
         const matchPos = matchIndices[m];
         const matchEnd = matchPos + termLength;
         const isTarget = (m === matchIdx);
 
-        // Find and process every text node overlapping [matchPos, matchEnd)
-        // (normally one; several only if the match spans a node boundary)
-        for (let i = nodes.length - 1; i >= 0; i--) {
+        // Skip nodes that start at or after matchEnd: they cannot overlap this
+        // match or any subsequent (lower-position) match. Because matches are
+        // processed in descending position, nodeIdx only ever moves backward,
+        // making the overall scan O(nodes + matches) instead of
+        // O(matches x nodes).
+        while (nodeIdx >= 0 && nodes[nodeIdx].start >= matchEnd) nodeIdx--;
+
+        // Scan overlapping nodes downward from nodeIdx. Nodes at or below
+        // nodeIdx have start < matchEnd (guaranteed by the skip above); stop
+        // once a node ends at or before matchPos since no lower node can
+        // overlap either.
+        for (let i = nodeIdx; i >= 0; i--) {
           const info = nodes[i];
-          if (info.end <= matchPos || info.start >= matchEnd) continue; // no overlap
+          if (info.end <= matchPos) break; // no more overlaps going downward
 
           const nodeText = info.node.textContent;
           const localStart = Math.max(0, matchPos - info.start);
@@ -316,10 +346,14 @@ function initLogSearch() {
           matchText.parentNode.insertBefore(highlightSpan, matchText);
           highlightSpan.appendChild(matchText);
 
-          if (isTarget) {
-            highlightSpan.scrollIntoView({ behavior: 'smooth', block: 'center' });
-          }
+          if (isTarget) targetSpan = highlightSpan;
         }
+      }
+
+      // Scroll the target match into view exactly once, after all highlights
+      // are in place, instead of once per fragment inside the loop.
+      if (targetSpan) {
+        targetSpan.scrollIntoView({ behavior: 'smooth', block: 'center' });
       }
     } finally {
       // Reconnect the observer after highlighting is complete
