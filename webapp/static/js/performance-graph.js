@@ -312,12 +312,25 @@ function setMetricsStatus(message) {
 export async function loadModelMetrics(event) {
   const modelSelectEl = document.getElementById('model-select');
   const modelName = (event?.target?.value) || (modelSelectEl?.value) || '';
-  if (!modelName) return;
 
-  // Only refresh when the modal is open and a model is selected.
+  // Only refresh when the modal is open.
   const modal = document.getElementById('performance-graph-modal');
   const isModalOpen = modal && modal.style.display === 'flex';
   if (!isModalOpen) return;
+
+  // If no model is selected, clear any existing charts and return.
+  if (!modelName) {
+    // Clear existing charts if they exist
+    if (performanceChartTime) {
+      performanceChartTime.destroy();
+      performanceChartTime = null;
+    }
+    if (performanceChartRate) {
+      performanceChartRate.destroy();
+      performanceChartRate = null;
+    }
+    return;
+  }
 
   // Cancel any in-flight fetch before starting a new one.
   if (abortController) {

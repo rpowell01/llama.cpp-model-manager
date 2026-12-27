@@ -7093,7 +7093,7 @@ export function showPerformanceModal() {
   // so the canvas elements have proper dimensions from the flex layout.
   requestAnimationFrame(() => {
     requestAnimationFrame(() => {
-      if (modelSelect && typeof loadModelMetrics === 'function' && modelSelect.value) {
+      if (modelSelect && typeof loadModelMetrics === 'function') {
         loadModelMetrics({ target: modelSelect });
       }
     });
