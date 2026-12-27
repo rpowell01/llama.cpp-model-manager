@@ -251,6 +251,21 @@ class TestLazyModeAndPleValidation(unittest.TestCase):
                 cmd = build_cmd("test-model", 8080, self._meta(lazy_mode=value))
                 self.assertNotIn("--lazy-mode", cmd)
 
+    def test_lazy_mode_missing_omits_flag(self) -> None:
+        """A missing lazy_mode key defaults to auto and omits --lazy-mode."""
+        cmd = build_cmd("test-model", 8080, self._meta())
+        self.assertNotIn("--lazy-mode", cmd)
+
+    def test_lazy_mode_empty_omits_flag(self) -> None:
+        """An empty lazy_mode is falsy and omits --lazy-mode."""
+        cmd = build_cmd("test-model", 8080, self._meta(lazy_mode=""))
+        self.assertNotIn("--lazy-mode", cmd)
+
+    def test_lazy_mode_none_omits_flag(self) -> None:
+        """A None lazy_mode is falsy and omits --lazy-mode."""
+        cmd = build_cmd("test-model", 8080, self._meta(lazy_mode=None))
+        self.assertNotIn("--lazy-mode", cmd)
+
     def test_lazy_mode_on_and_off_are_emitted(self) -> None:
         """'on' and 'off' are emitted lower-cased, with case/whitespace normalized."""
         cmd = build_cmd("test-model", 8080, self._meta(lazy_mode="ON"))
@@ -280,12 +295,23 @@ class TestLazyModeAndPleValidation(unittest.TestCase):
                 cmd = build_cmd("test-model", 8080, self._meta(ple=value))
                 self.assertNotIn("--ple", cmd)
 
+    def test_ple_missing_omits_flag(self) -> None:
+        """A missing ple key defaults to empty and omits --ple."""
+        cmd = build_cmd("test-model", 8080, self._meta())
+        self.assertNotIn("--ple", cmd)
+
     def test_ple_invalid_raises(self) -> None:
         """Commas, newlines, and leading '-' are rejected defensively."""
         for value in ("a,b.gguf", "a\nb.gguf", "-flag.gguf", " -x.gguf"):
             with self.subTest(value=value):
                 with self.assertRaises(ValueError):
                     build_cmd("test-model", 8080, self._meta(ple=value))
+
+    def test_ple_wsl_path_converted_to_windows(self) -> None:
+        """A /mnt/c/... ple path is converted to C:/... for a Windows binary."""
+        with patch("webapp.config.LLAMA_SERVER_TYPE", "windows"):
+            cmd = build_cmd("test-model", 8080, self._meta(ple="/mnt/c/models/ple.gguf"))
+        self.assertEqual(cmd[cmd.index("--ple") + 1], "C:/models/ple.gguf")
 
 
 if __name__ == "__main__":

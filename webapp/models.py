@@ -1001,6 +1001,9 @@ def _apply_defaults_to_models(models: dict[str, dict[str, Any]]) -> None:
         "cache_reuse": DEFAULTS["cache_reuse"],
         "keep": DEFAULTS["keep"],
         "swa_full": DEFAULTS["swa_full"],
+        # Speculative decoding / PLE
+        "lazy_mode": DEFAULTS["lazy_mode"],
+        "ple": DEFAULTS["ple"],
         # Network
         "reuse_port": DEFAULTS["reuse_port"],
         # Chat template

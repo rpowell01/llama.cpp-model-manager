@@ -690,6 +690,9 @@ def api_get_metrics_from_csv():
         cutoff = now - timedelta(hours=24)
     elif time_range == "7d":
         cutoff = now - timedelta(days=7)
+    elif time_range == "current":
+        # Show all available metrics (no time cutoff) for running models.
+        pass
     
     # Case-insensitive lookup
     model_key = None
