@@ -2123,13 +2123,13 @@ content.querySelectorAll('.panel-section h3').forEach(h3 => {
       'load_mode': 'auto',
       'numa': true,
       'numa_value': 'distribute',
-       'cpu_affinity': 'auto',
-       'cpu_strict': true,
+      'cpu_affinity': 'auto',
+      'cpu_strict': true,
        // Memory Management (extended)
-       'lazy_mode': 'auto',
-       'ple': '',
+      'lazy_mode': 'auto',
+      'ple': '',
        
-       // GPU & Acceleration
+      // GPU & Acceleration
       'gpu_layers': 99,
       'cpu_moe': false,
       'n_cpu_moe': 0,

@@ -85,12 +85,12 @@ export function log(msg, color) {
   contentEl.insertAdjacentHTML('afterbegin', entry);
 
   // Limit to 1000 entries to prevent excessive memory usage
-  const entries = contentEl.getElementsByTagName('span');
-  if (entries.length > 1000) {
-    // Remove excess entries from the end
-    while (entries.length > 1000) {
-      contentEl.removeChild(entries[entries.length - 1]);
-    }
+  // Count only direct-child entry spans; nested .log-search-highlight spans
+  // must not inflate the count or be removed as if they were entries.
+  let entries = contentEl.querySelectorAll(':scope > span');
+  while (entries.length > 1000) {
+    contentEl.removeChild(entries[entries.length - 1]);
+    entries = contentEl.querySelectorAll(':scope > span');
   }
 }
 
@@ -111,11 +111,12 @@ export function logHtml(html, color) {
   contentEl.insertAdjacentHTML('afterbegin', entry);
 
   // Limit to 1000 entries to prevent excessive memory usage
-  const entries = contentEl.getElementsByTagName('span');
-  if (entries.length > 1000) {
-    while (entries.length > 1000) {
-      contentEl.removeChild(entries[entries.length - 1]);
-    }
+  // Count only direct-child entry spans; nested .log-search-highlight spans
+  // must not inflate the count or be removed as if they were entries.
+  let entries = contentEl.querySelectorAll(':scope > span');
+  while (entries.length > 1000) {
+    contentEl.removeChild(entries[entries.length - 1]);
+    entries = contentEl.querySelectorAll(':scope > span');
   }
 }
 
@@ -237,11 +238,12 @@ export function initLogStream() {
         contentEl.insertAdjacentHTML('afterbegin', logEntry);
 
         // Limit to 1000 entries
-        const entries = contentEl.getElementsByTagName('span');
-        if (entries.length > 1000) {
-          while (entries.length > 1000) {
-            contentEl.removeChild(entries[entries.length - 1]);
-          }
+        // Count only direct-child entry spans; nested .log-search-highlight
+        // spans must not inflate the count or be removed as entries.
+        let entries = contentEl.querySelectorAll(':scope > span');
+        while (entries.length > 1000) {
+          contentEl.removeChild(entries[entries.length - 1]);
+          entries = contentEl.querySelectorAll(':scope > span');
         }
       }
     } catch (e) {

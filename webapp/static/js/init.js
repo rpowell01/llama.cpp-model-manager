@@ -198,7 +198,16 @@ function initLogSearch() {
 
   function findOccurrence(direction) {
     const searchTerm = searchInput.value.trim();
-    if (!searchTerm) return;
+    if (!searchTerm) {
+      // Empty/whitespace term: clear any stale highlight and reset search
+      // state instead of leaving a previous highlight visible.
+      clearHighlight(logContent);
+      matches = [];
+      currentMatchIndex = -1;
+      lastSearchTerm = '';
+      updateStatus();
+      return;
+    }
 
     // If searching while minimized, expand the log panel
     if (log && log.classList.contains('minimized')) {
