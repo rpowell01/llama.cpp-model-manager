@@ -834,3 +834,8 @@ export function cleanup() {
   lastMetricModel = '';
   currentMetricsSnapshot = null;
 }
+
+// Expose auto-refresher functions on window so showPerformanceModal() in
+// ui-controls.js can start/stop auto-refresh when the modal opens/closes.
+window.startPerformanceGraphAutoRefresh = startPerformanceGraphAutoRefresh;
+window.stopPerformanceGraphAutoRefresh = stopPerformanceGraphAutoRefresh;
