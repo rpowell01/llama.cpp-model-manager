@@ -38,26 +38,26 @@ function init() {
   // Button event listeners (Refresh, Shutdown, Add Model, panel close)
   initButtonListeners();
 
-    // Modal initializations
-    initHfModal();
-    initChatModal();
-    initKiloConfigModal();
-    initGlobalConfigModal();
-    initAgentConfigModal();
+  // Modal initializations
+  initHfModal();
+  initChatModal();
+  initKiloConfigModal();
+  initGlobalConfigModal();
+  initAgentConfigModal();
 
-   // Performance graph modal: wire up chart listeners and the toolbar button
-   initPerformanceGraph();
-   const performanceBtn = document.getElementById('performanceBtn');
-   if (performanceBtn) {
-     performanceBtn.addEventListener('click', showPerformanceModal);
-   }
+  // Performance graph modal: wire up chart listeners and the toolbar button
+  initPerformanceGraph();
+  const performanceBtn = document.getElementById('performanceBtn');
+  if (performanceBtn) {
+    performanceBtn.addEventListener('click', showPerformanceModal);
+  }
 
-   // Restore chat input from localStorage (if needed)
-   restoreChatInputs();
+  // Restore chat input from localStorage (if needed)
+  restoreChatInputs();
 
 // Initial refresh with retry logic
-    console.log('Calling initial refresh...');
-    const maxRetries = 3;
+  console.log('Calling initial refresh...');
+  const maxRetries = 3;
     const retryDelay = 1000;
     
     function attemptRefresh(attempt) {

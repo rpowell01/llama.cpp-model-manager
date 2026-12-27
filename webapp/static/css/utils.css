@@ -83,7 +83,7 @@
   align-items: center;
   gap: 0.4rem;
   flex: 1; /* Allow search to grow/shrink */
-  min-width: 200px; /* Minimum before wrapping */
+  min-width: 0; /* Allow shrinking on narrow viewports */
 }
 
 .log-search-input {
@@ -93,9 +93,8 @@
   color: var(--text);
   padding: 0.3rem 0.5rem;
   font-size: 0.8rem;
-  width: 100%; /* Fill available space */
-  max-width: 160px; /* Max width before wrapping */
-  min-width: 120px; /* Minimum before wrapping */
+  flex: 1 1 120px; /* Allow input to shrink on narrow viewports */
+  min-width: 0;
   outline: none;
 }
 
@@ -242,9 +241,9 @@ main {
   margin-bottom: 216px; /* Height of log panel (200px) + bottom offset (1rem = 16px) */
 }
 
-/* When the log panel is minimized, only the header bar remains (~44px + 16px offset) */
+/* When the log panel is minimized, only the header bar remains (~70px header + offset) */
 body.log-minimized main {
-  margin-bottom: 60px;
+  margin-bottom: 70px;
 }
 
 #log b {
