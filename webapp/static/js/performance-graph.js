@@ -320,15 +320,7 @@ export async function loadModelMetrics(event) {
 
   // If no model is selected, clear any existing charts and return.
   if (!modelName) {
-    // Clear existing charts if they exist
-    if (performanceChartTime) {
-      performanceChartTime.destroy();
-      performanceChartTime = null;
-    }
-    if (performanceChartRate) {
-      performanceChartRate.destroy();
-      performanceChartRate = null;
-    }
+    destroyCharts();
     return;
   }
 
@@ -866,3 +858,4 @@ export function cleanup() {
 // ui-controls.js can start/stop auto-refresh when the modal opens/closes.
 window.startPerformanceGraphAutoRefresh = startPerformanceGraphAutoRefresh;
 window.stopPerformanceGraphAutoRefresh = stopPerformanceGraphAutoRefresh;
+window.loadModelMetrics = loadModelMetrics;
