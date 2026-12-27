@@ -1141,15 +1141,32 @@ def build_cmd(model: str, port: int | str, meta: dict[str, Any]) -> list[str]:
         cmd += ["--load-mode", load_mode]
     
     # Memory Management: lazy-mode (lazy loading)
+    # Values: auto, on, off (case-insensitive, whitespace trimmed). "auto" means
+    # don't pass --lazy-mode (llama.cpp uses its default). Routes reject invalid
+    # values with 400 before persisting; this is a defensive guard so a bad meta
+    # value can never reach llama-server verbatim.
     lazy_mode = meta.get("lazy_mode", DEFAULTS["lazy_mode"])
-    if lazy_mode and lazy_mode != "auto":
-        cmd += ["--lazy-mode", lazy_mode]
-    
+    if lazy_mode:
+        lazy_mode = str(lazy_mode).strip().lower()
+        if lazy_mode not in ("auto", "on", "off"):
+            raise ValueError(
+                f"Invalid lazy_mode: {lazy_mode!r}; expected one of auto, on, off"
+            )
+        if lazy_mode != "auto":
+            cmd += ["--lazy-mode", lazy_mode]
+
     # PLE (Per-Layer Embedding) - file path for extra GGUF shards
     ple = meta.get("ple", DEFAULTS["ple"])
     if ple:
-        ple_path = convert_path_for_binary(Path(ple), is_windows_binary_for_paths)
-        cmd += ["--ple", ple_path]
+        ple = str(ple).strip()
+        if "," in ple or "\n" in ple or ple.startswith("-"):
+            raise ValueError(
+                f"Invalid ple path: {ple!r}; must not contain commas or newlines "
+                "or start with '-'"
+            )
+        if ple:
+            ple_path = convert_path_for_binary(Path(ple), is_windows_binary_for_paths)
+            cmd += ["--ple", ple_path]
     
     flash = meta.get("flash_attn", DEFAULTS["flash_attn"])
     if flash and flash != "off":

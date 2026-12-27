@@ -477,6 +477,42 @@ class TestUpdateModelMeta:
         assert models['test-model']['rating_speed'] == 0
         assert models['test-model']['rating_coding'] == 5
 
+    @patch('webapp.routes.models.save_models')
+    @patch('webapp.routes.models.get_models')
+    def test_invalid_lazy_mode_returns_400(self, mock_get_models, mock_save_models, client):
+        """lazy_mode must be one of auto/on/off on update too."""
+        models = {'test-model': {'port': 11000}}
+        mock_get_models.return_value = models
+
+        response = client.post(
+            '/api/update-model-meta',
+            json={'model': 'test-model', 'lazy_mode': 'bogus'},
+            content_type='application/json',
+        )
+
+        assert response.status_code == 400
+        assert 'lazy_mode' in response.get_json()['error']
+        assert 'lazy_mode' not in models['test-model']
+        mock_save_models.assert_not_called()
+
+    @patch('webapp.routes.models.save_models')
+    @patch('webapp.routes.models.get_models')
+    def test_invalid_ple_path_returns_400(self, mock_get_models, mock_save_models, client):
+        """ple must not contain commas/newlines or start with '-' on update too."""
+        models = {'test-model': {'port': 11000}}
+        mock_get_models.return_value = models
+
+        for bad in ('a,b.gguf', 'a\nb.gguf', '-flag.gguf'):
+            response = client.post(
+                '/api/update-model-meta',
+                json={'model': 'test-model', 'ple': bad},
+                content_type='application/json',
+            )
+            assert response.status_code == 400, f"ple={bad!r} should be rejected"
+            assert 'ple' in response.get_json()['error']
+
+        mock_save_models.assert_not_called()
+
 
 class TestGetMetrics:
     """Tests for the /api/get-metrics endpoint used by the performance graph.
@@ -671,6 +707,31 @@ class TestAddModel:
 
         assert response.status_code == 409
         assert 'error' in response.get_json()
+
+    @patch('webapp.routes.models.add_model_entry')
+    def test_invalid_lazy_mode_returns_400(self, mock_add, client):
+        """lazy_mode must be one of auto/on/off; anything else is rejected before persisting."""
+        mock_add.return_value = True
+        payload = dict(self.ESSENTIAL_FIELDS, lazy_mode='bogus')
+
+        response = client.post('/api/add-model', json=payload,
+                               content_type='application/json')
+
+        assert response.status_code == 400
+        assert 'lazy_mode' in response.get_json()['error']
+        mock_add.assert_not_called()
+
+    @patch('webapp.routes.models.add_model_entry')
+    def test_invalid_ple_path_returns_400(self, mock_add, client):
+        """ple must not contain commas/newlines or start with '-'."""
+        mock_add.return_value = True
+        for bad in ('a,b.gguf', 'a\nb.gguf', '-flag.gguf'):
+            payload = dict(self.ESSENTIAL_FIELDS, ple=bad)
+            response = client.post('/api/add-model', json=payload,
+                                   content_type='application/json')
+            assert response.status_code == 400, f"ple={bad!r} should be rejected"
+            assert 'ple' in response.get_json()['error']
+            mock_add.assert_not_called()
 
 
 class TestDownloadRoutes:

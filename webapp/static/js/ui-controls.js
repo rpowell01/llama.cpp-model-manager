@@ -7069,8 +7069,17 @@ export function showPerformanceModal() {
     return;
   }
   
-  // Populate dropdown without pre-selection
-  populatePerformanceModelDropdown(modelSelect);
+  // Auto-select the first running model if one is running,
+  // so performance metrics load immediately for a running model.
+  const modelRows = state.currentModelRows || [];
+  const runningModels = modelRows.filter(
+    r => !r.speculative_decoding_model && !r.mmproj_model && !r.ngram_table_model && r.status && r.status.startsWith("running")
+  );
+  runningModels.sort((a, b) => normalizeModelName(a.model).localeCompare(normalizeModelName(b.model)));
+  const firstRunningModel = runningModels.length > 0 ? runningModels[0].model : null;
+
+  // Populate dropdown, pre-selecting the first running model if available
+  populatePerformanceModelDropdown(modelSelect, firstRunningModel);
   
 // Show the modal
   ModalManager.open('performance-graph-modal');

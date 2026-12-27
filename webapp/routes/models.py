@@ -38,6 +38,28 @@ def api_add_model():
         expected_size = int(data["expected_size"])
     except ValueError:
         return jsonify({"error": "port and expected_size must be integers"}), 400
+
+    # Validate llama.cpp lazy_mode and PLE path before persisting model meta.
+    # Invalid values would be passed verbatim to llama-server and rejected upstream.
+    lazy_mode_raw = data.get("lazy_mode", DEFAULTS["lazy_mode"])
+    if lazy_mode_raw:
+        lazy_mode_val = str(lazy_mode_raw).strip().lower()
+        if lazy_mode_val not in ("auto", "on", "off"):
+            return jsonify(
+                {
+                    "error": f"Invalid lazy_mode: {lazy_mode_raw!r}; expected one of auto, on, off"
+                }
+            ), 400
+
+    ple_raw = data.get("ple", DEFAULTS["ple"])
+    if ple_raw:
+        ple_val = str(ple_raw).strip()
+        if "," in ple_val or "\n" in ple_val or ple_val.startswith("-"):
+            return jsonify(
+                {
+                    "error": f"Invalid ple path: {ple_raw!r}; must not contain commas or newlines or start with '-'"
+                }
+            ), 400
     # Normalize name: lowercase and replace spaces with hyphens for consistency with filesystem
     normalized_name = data["name"].strip().lower().replace(" ", "-")
     # Check if model already exists (case-insensitive) to provide better error message
@@ -391,6 +413,26 @@ def api_update_model_meta():
         "overthinking_penalty_words", meta.get("overthinking_penalty_words")
     ):
         return jsonify({"error": "overthinking_penalty_words cannot be empty when the penalty is enabled"}), 400
+
+    # Validate llama.cpp lazy_mode and PLE path before persisting model meta.
+    # Null values delete the field (use server default) and are not validated.
+    if "lazy_mode" in data and data["lazy_mode"] is not None:
+        lazy_mode_val = str(data["lazy_mode"]).strip().lower()
+        if lazy_mode_val not in ("auto", "on", "off"):
+            return jsonify(
+                {
+                    "error": f"Invalid lazy_mode: {data['lazy_mode']!r}; expected one of auto, on, off"
+                }
+            ), 400
+
+    if "ple" in data and data["ple"] is not None:
+        ple_val = str(data["ple"]).strip()
+        if "," in ple_val or "\n" in ple_val or ple_val.startswith("-"):
+            return jsonify(
+                {
+                    "error": f"Invalid ple path: {data['ple']!r}; must not contain commas or newlines or start with '-'"
+                }
+            ), 400
 
     changes = {}
     for field, typ in allowed_fields.items():

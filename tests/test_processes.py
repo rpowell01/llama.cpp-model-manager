@@ -210,5 +210,83 @@ class TestContextSizeUnits(unittest.TestCase):
         self.assertNotIn("--yarn-orig-ctx", cmd)
 
 
+class TestLazyModeAndPleValidation(unittest.TestCase):
+    """lazy_mode must be one of auto/on/off (case-insensitive); ple path must not
+    contain commas/newlines or start with '-' (upstream --ple is comma-split and a
+    leading '-' would be parsed as a flag)."""
+
+    def setUp(self) -> None:
+        """Ensure build_cmd runs in local mode for each test."""
+        env_patch = patch.dict(os.environ, {})
+        env_patch.start()
+        self.addCleanup(env_patch.stop)
+        os.environ.pop("REMOTE_MODE", None)
+
+    def _meta(self, **overrides) -> dict:
+        """Build a meta dict with defaults, overridden by the given kwargs."""
+        meta = {
+            "model_path": "models/test-model.gguf",
+            "threads": 4,
+            "threads_batch": 4,
+            "timeout": 60,
+            "rope_scaling_type": "none",
+            "rope_freq_base": 10000.0,
+            "rope_freq_scale": 1.0,
+            "rope_scale": 1.0,
+            "yarn_orig_ctx": 0,
+            "yarn_ext_factor": -1.0,
+            "yarn_attn_factor": 1.0,
+            "yarn_beta_slow": 1.0,
+            "yarn_beta_fast": 32.0,
+        }
+        meta.update(overrides)
+        return meta
+
+    # --- lazy_mode ---
+
+    def test_lazy_mode_auto_omits_flag(self) -> None:
+        """'auto' (the default) means --lazy-mode is not emitted."""
+        for value in ("auto", "AUTO", " Auto "):
+            with self.subTest(value=value):
+                cmd = build_cmd("test-model", 8080, self._meta(lazy_mode=value))
+                self.assertNotIn("--lazy-mode", cmd)
+
+    def test_lazy_mode_on_and_off_are_emitted(self) -> None:
+        """'on' and 'off' are emitted lower-cased, with case/whitespace normalized."""
+        cmd = build_cmd("test-model", 8080, self._meta(lazy_mode="ON"))
+        self.assertEqual(cmd[cmd.index("--lazy-mode") + 1], "on")
+
+        cmd = build_cmd("test-model", 8080, self._meta(lazy_mode=" off "))
+        self.assertEqual(cmd[cmd.index("--lazy-mode") + 1], "off")
+
+    def test_lazy_mode_invalid_raises(self) -> None:
+        """Anything other than auto/on/off is rejected defensively."""
+        for value in ("bogus", "offextra", "autox", "maybe", 123):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    build_cmd("test-model", 8080, self._meta(lazy_mode=value))
+
+    # --- ple ---
+
+    def test_ple_path_is_emitted(self) -> None:
+        """A non-empty ple path is passed to --ple."""
+        cmd = build_cmd("test-model", 8080, self._meta(ple="models/ple.gguf"))
+        self.assertEqual(cmd[cmd.index("--ple") + 1], "models/ple.gguf")
+
+    def test_ple_empty_is_omitted(self) -> None:
+        """An empty (or whitespace-only) ple path is not emitted."""
+        for value in ("", "   "):
+            with self.subTest(value=value):
+                cmd = build_cmd("test-model", 8080, self._meta(ple=value))
+                self.assertNotIn("--ple", cmd)
+
+    def test_ple_invalid_raises(self) -> None:
+        """Commas, newlines, and leading '-' are rejected defensively."""
+        for value in ("a,b.gguf", "a\nb.gguf", "-flag.gguf", " -x.gguf"):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    build_cmd("test-model", 8080, self._meta(ple=value))
+
+
 if __name__ == "__main__":
     unittest.main()
