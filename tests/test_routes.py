@@ -1100,7 +1100,10 @@ class TestSystemRoutes:
         mock_optimizer.optimize.assert_called_once_with(
             str(mock_path),
             max_duration_sec=60,
-            optimization_target='balanced'
+            optimization_target='balanced',
+            platform=None,
+            backend=None,
+            n_cpu_moe=0,
         )
     
     @patch('webapp.routes.system.get_models')
@@ -1376,7 +1379,8 @@ class TestSystemRoutes:
         data = response.get_json()
         assert data['optimization_target'] == 'throughput'
         mock_optimizer.optimize.assert_called_once_with(
-            str(mock_path), max_duration_sec=60, optimization_target='throughput'
+            str(mock_path), max_duration_sec=60, optimization_target='throughput',
+            platform=None, backend=None, n_cpu_moe=0,
         )
 
     @patch('webapp.routes.system.get_models')
@@ -1464,14 +1468,14 @@ class TestSystemRoutes:
             json={'model': 'test-model', 'max_duration_sec': 10},
             content_type='application/json')
         assert response.status_code == 200
-        mock_optimizer.optimize.assert_called_with(str(mock_path), max_duration_sec=10, optimization_target='balanced')
+        mock_optimizer.optimize.assert_called_with(str(mock_path), max_duration_sec=10, optimization_target='balanced', platform=None, backend=None, n_cpu_moe=0)
         
         # Test max duration (3600)
         response = client.post('/api/benchmark-optimize',
             json={'model': 'test-model', 'max_duration_sec': 3600},
             content_type='application/json')
         assert response.status_code == 200
-        mock_optimizer.optimize.assert_called_with(str(mock_path), max_duration_sec=3600, optimization_target='balanced')
+        mock_optimizer.optimize.assert_called_with(str(mock_path), max_duration_sec=3600, optimization_target='balanced', platform=None, backend=None, n_cpu_moe=0)
 
     @patch('webapp.routes.system.get_models')
     @patch('webapp.routes.system.get_hardware_info')
