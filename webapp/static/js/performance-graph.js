@@ -331,6 +331,16 @@ export async function loadModelMetrics(event) {
       if (timeRangeSelect) {
         timeRangeSelect.value = currentTimeRange;
       }
+      // Clear history and record the model so we don't reset the user's
+      // time-range choice on subsequent calls (including auto-refresh).
+      metricTimestamps = [];
+      metricPromptEvalTimes = [];
+      metricPromptEvalRates = [];
+      metricGenEvalTimes = [];
+      metricGenRates = [];
+      metricSpecAcceptanceRates = [];
+      metricSpecSpeedups = [];
+      lastMetricModel = modelName;
     }
 
     // "Current" time range: fetch the latest live metrics snapshot from the
@@ -393,18 +403,6 @@ export async function loadModelMetrics(event) {
       setMetricsStatus(data.error);
       renderMetricsChartFromHistory();
       return;
-    }
-
-    // Clear history before loading new data (CSV returns full history).
-    if (modelName !== lastMetricModel) {
-      metricTimestamps = [];
-      metricPromptEvalTimes = [];
-      metricPromptEvalRates = [];
-      metricGenEvalTimes = [];
-      metricGenRates = [];
-      metricSpecAcceptanceRates = [];
-      metricSpecSpeedups = [];
-      lastMetricModel = modelName;
     }
 
     if (data.metrics && data.metrics.length > 0) {
