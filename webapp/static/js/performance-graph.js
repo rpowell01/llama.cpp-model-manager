@@ -378,7 +378,6 @@ export async function loadModelMetrics(event) {
       updateCurrentMetricsChart(currentMetricsSnapshot);
       return;
     }
-    }
 
     // Running or stopped: use CSV data (same logic for both).
     const response = await fetch('/api/get-metrics-from-csv', {
