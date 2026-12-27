@@ -35,6 +35,9 @@ let metricGenRates = [];
 let metricSpecAcceptanceRates = [];
 let metricSpecSpeedups = [];
 let lastMetricModel = '';
+
+// Latest/current metrics snapshot for the "Current" time range (module-local).
+let currentMetricsSnapshot = null;
 let currentTimeRange = '24h';
 
 // Auto-refresh interval for the performance graph modal.
@@ -128,6 +131,139 @@ function renderMetricsChartFromHistory() {
   });
 }
 
+// Re-render the "Current" bar chart from the last fetched snapshot. Used when
+// a fetch fails so the graph keeps the data it already has instead of going
+// blank.
+function renderCurrentMetricsFromHistory() {
+  updateCurrentMetricsChart(currentMetricsSnapshot || {});
+}
+
+// Render a pair of bar charts (time-based + rate-based) showing the latest
+// value for each tracked metric. Mirrors the two-chart layout used by the
+// historical time-series charts.
+function updateCurrentMetricsChart(metrics) {
+  destroyCharts();
+
+  ensureCanvasSize(performanceChartTime);
+  ensureCanvasSize(performanceChartRate);
+
+  const ctxTime = performanceChartTime ? performanceChartTime.getContext('2d') : null;
+  const ctxRate = performanceChartRate ? performanceChartRate.getContext('2d') : null;
+
+  const promptEvalTime = metrics.prompt_eval_ms_per_token || 0;
+  const genEvalTime = metrics.gen_eval_ms_per_token || 0;
+  const promptEvalRate = metrics.prompt_rate_tokens_per_sec || 0;
+  const genRate = metrics.gen_rate_tokens_per_sec || 0;
+  const specAcceptance = metrics.spec_acceptance_rate_pct || 0;
+  const specSpeedup = metrics.spec_est_speedup || 0;
+
+  const rootStyles = getComputedStyle(document.documentElement);
+  const chartTextColor = rootStyles.getPropertyValue('--chart-text').trim() || '#e0e0e0';
+  const chartGridColor = rootStyles.getPropertyValue('--chart-grid').trim() || '#4a5a8a';
+
+  const Chart = window.Chart;
+  if (!Chart || !ctxTime || !ctxRate) {
+    setMetricsStatus('Chart.js is not available.');
+    return;
+  }
+
+  function barOptions(yTitle) {
+    return {
+      responsive: true,
+      maintainAspectRatio: false,
+      layout: { padding: { top: 4, bottom: 4, left: 4, right: 4 } },
+      plugins: {
+        title: { display: false },
+        legend: { display: false },
+        tooltip: {
+          enabled: true,
+          callbacks: {
+            label: function (context) {
+              const label = context.label || '';
+              const value = context.parsed.y;
+              return `${label}: ${value}`;
+            },
+          },
+        },
+      },
+      scales: {
+        y: {
+          type: 'linear',
+          display: true,
+          title: {
+            display: true,
+            text: yTitle,
+            color: chartTextColor,
+            font: { size: 10, weight: '500' },
+          },
+          ticks: { color: chartTextColor, font: { size: 10 }, maxTicksLimit: 5 },
+          grid: { color: chartGridColor },
+          beginAtZero: true,
+        },
+        x: {
+          ticks: {
+            color: chartTextColor,
+            font: { size: 10 },
+            maxRotation: 45,
+            minRotation: 45,
+          },
+          grid: { display: false },
+        },
+      },
+    };
+  }
+
+  // Chart 1: Current time-based metrics (ms/token).
+  metricsChartTime = new Chart(ctxTime, {
+    type: 'bar',
+    data: {
+      labels: ['Prompt Eval Time', 'Gen Eval Time'],
+      datasets: [
+        {
+          label: 'ms/token',
+          data: [promptEvalTime, genEvalTime],
+          backgroundColor: ['rgb(255, 99, 132)', 'rgb(54, 235, 162)'],
+          borderColor: ['rgb(255, 99, 132)', 'rgb(54, 235, 162)'],
+          borderWidth: 1,
+          borderRadius: 4,
+        },
+      ],
+    },
+    options: barOptions('Time (ms/token)'),
+  });
+
+  // Chart 2: Current rate-based metrics (tok/s, %, x).
+  metricsChartRate = new Chart(ctxRate, {
+    type: 'bar',
+    data: {
+      labels: ['Prompt Eval Rate', 'Gen Rate', 'Spec Acceptance', 'Spec Speedup'],
+      datasets: [
+        {
+          label: 'Current value',
+          data: [promptEvalRate, genRate, specAcceptance, specSpeedup],
+          backgroundColor: [
+            'rgb(255, 159, 64)',
+            'rgb(54, 162, 235)',
+            'rgb(75, 192, 192)',
+            'rgb(153, 102, 255)',
+          ],
+          borderColor: [
+            'rgb(255, 159, 64)',
+            'rgb(54, 162, 235)',
+            'rgb(75, 192, 192)',
+            'rgb(153, 102, 255)',
+          ],
+          borderWidth: 1,
+          borderRadius: 4,
+        },
+      ],
+    },
+    options: barOptions('Rate / % / x'),
+  });
+
+  metricsChart = { time: metricsChartTime, rate: metricsChartRate };
+}
+
 // Show a message under the chart (stale or unavailable metrics). Passing a
 // falsy message hides the message area.
 function setMetricsStatus(message) {
@@ -180,6 +316,53 @@ export async function loadModelMetrics(event) {
     const modelData = state.currentModelRows?.find((r) => r.model === modelName);
     const isRunning =
       modelData && modelData.status && modelData.status.startsWith('running');
+
+    // "Current" time range: fetch the latest live metrics snapshot from the
+    // model's metrics endpoint instead of the historical CSV data.
+    if (currentTimeRange === 'current') {
+      let data;
+      try {
+        const response = await fetch('/api/get-metrics', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ model: modelName }),
+          signal: abortController.signal,
+        });
+        if (!response.ok) {
+          throw new Error(`Server responded ${response.status}`);
+        }
+        data = await response.json();
+      } catch (error) {
+        if (error.name === 'AbortError') {
+          return; // Fetch was superseded by a newer request.
+        }
+        console.error('Error loading current metrics:', error);
+        setMetricsStatus(
+          `Failed to load current metrics for ${modelName}: ${error.message || error}`,
+        );
+        currentMetricsSnapshot = null;
+        renderCurrentMetricsFromHistory();
+        return;
+      }
+
+      if (!data || !data.available) {
+        // Model not running or not responding: do not render a stale snapshot
+        // as if it were current. Clear it so the bar chart shows an empty state.
+        currentMetricsSnapshot = null;
+        setMetricsStatus(
+          (data && data.warning) ||
+            `No current metrics available for model '${modelName}' (model not running or not responding).`,
+        );
+        renderCurrentMetricsFromHistory();
+        return;
+      }
+
+      currentMetricsSnapshot = data.metrics || {};
+      const sampled = data.timestamp || new Date().toISOString();
+      setMetricsStatus(`Current metrics for ${modelName} (sampled ${sampled}).`);
+      updateCurrentMetricsChart(currentMetricsSnapshot);
+      return;
+    }
 
     // Running or stopped: use CSV data (same logic for both).
     const response = await fetch('/api/get-metrics-from-csv', {
@@ -632,4 +815,5 @@ export function cleanup() {
   metricSpecAcceptanceRates = [];
   metricSpecSpeedups = [];
   lastMetricModel = '';
+  currentMetricsSnapshot = null;
 }
