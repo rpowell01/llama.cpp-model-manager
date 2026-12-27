@@ -63,7 +63,8 @@ export function startPerformanceGraphAutoRefresh() {
     // Only refresh if the modal is currently open and a model is selected.
     const modal = document.getElementById('performance-graph-modal');
     const isModalOpen = modal && modal.style.display === 'flex';
-    const modelName = modelSelect?.value;
+    const modelSelectEl = document.getElementById('model-select');
+    const modelName = modelSelectEl?.value;
     if (isModalOpen && modelName) {
       loadModelMetrics();
     }
