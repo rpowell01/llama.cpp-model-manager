@@ -171,6 +171,19 @@ function updateCurrentMetricsChart(metrics) {
     return;
   }
 
+  // Map each tracked metric label to its value-type header shown in tooltips.
+  function metricHeader(label) {
+    const headers = {
+      'Prompt Eval Time': 'ms/token',
+      'Gen Eval Time': 'ms/token',
+      'Prompt Eval Rate': 'tokens/s',
+      'Gen Rate': 'tokens/s',
+      'Spec Acceptance': '%',
+      'Spec Speedup': 'x (speed up)',
+    };
+    return headers[label] || label;
+  }
+
   function barOptions(yTitle) {
     return {
       responsive: true,
@@ -182,6 +195,9 @@ function updateCurrentMetricsChart(metrics) {
         tooltip: {
           enabled: true,
           callbacks: {
+            title: function (tooltipItems) {
+              return metricHeader(tooltipItems[0].label);
+            },
             label: function (context) {
               const label = context.label || '';
               const value = context.parsed.y;
