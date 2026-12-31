@@ -1268,13 +1268,6 @@ def build_cmd(model: str, port: int | str, meta: dict[str, Any]) -> list[str]:
         # Explicit device with CPU-only mode
         cmd += ["--device", device]
 
-    # Explicitly set the llama.cpp backend when requested (e.g. sycl).
-    # Without this, llama-server falls back to its built-in auto-detection
-    # and ignores the model's selected backend, which can cause models to
-    # never finish loading on SYCL/Intel GPU configurations.
-    if llama_cpp_backend == "sycl":
-        cmd += ["--backend", "sycl"]
-    
     # MoE CPU offloading
     cpu_moe = meta.get("cpu_moe", DEFAULTS["cpu_moe"])
     n_cpu_moe = meta.get("n_cpu_moe", DEFAULTS["n_cpu_moe"])
