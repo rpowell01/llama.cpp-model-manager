@@ -843,6 +843,10 @@ def _check_model_ready(port: int, model_name: str | None = None) -> bool:
         if wsl_host and wsl_host != "127.0.0.1":
             hosts_to_try.append(wsl_host)
         hosts_to_try.append("127.0.0.1")
+        # host.docker.internal is a WSL2-specific DNS entry that reliably
+        # resolves to the Windows host IP when the default gateway IP and
+        # 127.0.0.1 (WSL loopback) cannot reach the Windows server.
+        hosts_to_try.append("host.docker.internal")
     else:
         hosts_to_try.append(get_server_host(platform))
 
